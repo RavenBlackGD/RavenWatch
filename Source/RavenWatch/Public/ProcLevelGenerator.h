@@ -8,6 +8,8 @@
 #include "ProcLevelGenerator.generated.h"
 
 class ULevelStreamingDynamic;
+class AVolume;
+class ANavMeshBoundsVolume;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FLevelReady);
 
@@ -18,6 +20,7 @@ class RAVENWATCH_API AProcLevelGenerator : public AActor
     GENERATED_BODY()
 
 public:
+
     AProcLevelGenerator();
 
     // True once every chunk is in and the navmesh is built
@@ -33,50 +36,38 @@ public:
     FLevelReady OnLevelReady;
 
 protected:
+
     virtual void BeginPlay() override;
 
+    // What to build when the game mode doesn't say. Used for testing in the shell.
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Generation)
-    ULevelChunkCatalog* Catalog;
+    FLevelGenSettings Settings;
 
-    // 0 picks a new seed every run
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Generation)
-    int32 Seed;
+    // The shell's kill volume, under the floor. Moved and stretched to fit under every generated level.
+    UPROPERTY(EditInstanceOnly, Category = "Kill Plane")
+    TObjectPtr<AVolume> KillVolume;
 
-    // Cells from start to exit, both included
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Generation, meta = (ClampMin = "2"))
-    int32 MainPathLength;
+    // How far past the outermost chunks the kill volume reaches, in cm
+    UPROPERTY(EditAnywhere, Category = "Kill Plane", meta = (ClampMin = "0.0"))
+    float KillVolumeMargin = 4000.0f;
 
-    // Side streets grown off the main path
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Generation, meta = (ClampMin = "0"))
-    int32 BranchCount;
+    // The shell's navmesh bounds. Moved and stretched over every generated level, so every walkable chunk gets a navmesh.
+    UPROPERTY(EditInstanceOnly, Category = Navigation)
+    TObjectPtr<ANavMeshBoundsVolume> NavBoundsVolume;
 
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Generation, meta = (ClampMin = "1"))
-    int32 BranchLengthMin;
-
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Generation, meta = (ClampMin = "1"))
-    int32 BranchLengthMax;
-
-    // Chance to join two neighbouring cells that aren't joined yet, making loops
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Generation, meta = (ClampMin = "0.0", ClampMax = "1.0"))
-    float LoopChance;
-
-    // Fresh layouts to try if one can't be filled with chunks
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Generation, meta = (ClampMin = "1"))
-    int32 MaxAttempts;
-
-    // Seconds between navmesh checks after the chunks load
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Generation, meta = (ClampMin = "0.05"))
-    float NavCheckInterval;
-
-    // Start the mission anyway if the navmesh isn't done after this many seconds
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Generation, meta = (ClampMin = "1.0"))
-    float MaxNavWait;
+    // How far past the outermost chunks the navmesh bounds reach, in cm
+    UPROPERTY(EditAnywhere, Category = Navigation, meta = (ClampMin = "0.0"))
+    float NavBoundsMargin = 0.0f;
 
 private:
+
     struct FCell
     {
         uint8 OpenMask = 0;
         EChunkRole Role = EChunkRole::Normal;
+
+        // Steps along the streets from the start cell. INDEX_NONE until measured, or if it can't be reached.
+        int32 DistanceFromStart = INDEX_NONE;
     };
 
     struct FPlacement
@@ -87,20 +78,60 @@ private:
     };
 
     void Generate();
+    bool FilterChunks();
     bool BuildLayout(FRandomStream& Stream);
+    bool BuildLinear(FRandomStream& Stream);
+    bool BuildGrid(FRandomStream& Stream);
+    bool BuildPlaza(FRandomStream& Stream);
+    void AddLoops(FRandomStream& Stream);
+    void MeasureDistances();
+    void AddFillerAndBorder();
+    bool AssignObjectives(FRandomStream& Stream);
     bool GrowPath(FRandomStream& Stream, FIntPoint From, int32 Steps, TArray<FIntPoint>& OutPath);
     void Connect(const FIntPoint& A, const FIntPoint& B);
     bool PickChunks(FRandomStream& Stream, TArray<FPlacement>& OutPlacements) const;
-    bool PickChunk(const FCell& Cell, FRandomStream& Stream, int32& OutChunk, int32& OutTurns) const;
+    bool PickChunk(const FIntPoint& Key, const FCell& Cell, FRandomStream& Stream, const TArray<int32>& UseCounts, const TMap<FIntPoint, int32>& CellChunks, int32& OutChunk, int32& OutTurns) const;
+    bool ChunkAllowedAt(int32 ChunkIndex, const FIntPoint& Key, const FCell& Cell, const TArray<int32>& UseCounts) const;
+    bool IsEdgeCell(const FIntPoint& Key) const;
     void LoadChunks(const TArray<FPlacement>& Placements);
+    void LoadChunk(const FPlacement& Placement);
+    void RevealNextChunk();
+    void FinishLoading();
+    void ApplySpawnRules();
+    void FacePlayerAlongStart();
+    void FitKillVolume();
+    void FitNavBounds();
+    FVector2D FitVolumeToLayout(AVolume* Volume, float Margin) const;
     void CheckNavigation();
 
     TMap<FIntPoint, FCell> Cells;
 
+    // Catalog indexes of the chunks that fit this mission's tags, theme and layout
+    TArray<int32> UsableChunks;
+
+    // The Plaza layout's centre cell, where objectives go first. Unset for other layouts.
+    TOptional<FIntPoint> PlazaCentre;
+
+    // Which objective each objective cell holds, so only a chunk providing it is picked there
+    TMap<FIntPoint, FGameplayTag> ObjectiveCells;
+
+    // The settings this run is using, copied at the start of Generate
+    UPROPERTY()
+    FLevelGenSettings Active;
+
     UPROPERTY()
     TArray<TObjectPtr<ULevelStreamingDynamic>> LoadedChunks;
 
+    // Actors the spawn rules placed
+    UPROPERTY()
+    TArray<TObjectPtr<AActor>> SpawnedActors;
+
     FTimerHandle NavTimer;
+
+    // Chunks still to load, in reveal order, and the next one up
+    TArray<FPlacement> PendingPlacements;
+    int32 NextReveal = 0;
+    FTimerHandle RevealTimer;
     float NavWaitStart;
     int32 UsedSeed;
     bool bLevelReady;

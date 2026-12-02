@@ -2,6 +2,7 @@
 
 #include "Survivor.h"
 #include "HealthComponent.h"
+#include "MissionMarker.h"
 #include "AIController.h"
 #include "Animation/AnimSequenceBase.h"
 #include "Animation/AnimInstance.h"
@@ -31,7 +32,6 @@ ASurvivor::ASurvivor()
     RunSpeed = 450.0f;
     EscapePoint = nullptr;
     EscapeRadius = 150.0f;
-    EscapePointTag = TEXT("SurvivorExit");
     TrappedAnim = nullptr;
     StandUpAnim = nullptr;
     DeathAnim = nullptr;
@@ -270,11 +270,11 @@ FVector ASurvivor::FindEscapeLocation() const
         return EscapePoint->GetActorLocation();
     }
 
-    // The nearest exit marked with the tag
-    if (!EscapePointTag.IsNone())
+    // The nearest exit marker with the tag
+    if (EscapePointTag.IsValid())
     {
-        TArray<AActor*> Exits;
-        UGameplayStatics::GetAllActorsWithTag(this, EscapePointTag, Exits);
+        TArray<AMissionMarker*> Exits;
+        AMissionMarker::FindMarkers(this, EscapePointTag, Exits);
 
         const AActor* Nearest = nullptr;
         float NearestDistSq = TNumericLimits<float>::Max();

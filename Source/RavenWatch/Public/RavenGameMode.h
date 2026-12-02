@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
+#include "GameplayTagContainer.h"
 #include "RavenGameMode.generated.h"
 
 class UWBP_EndResults;
@@ -12,6 +13,8 @@ class UAudioComponent;
 class ASurvivor;
 class ABaseEnemy;
 class AShelter;
+class ULevelGenPreset;
+class AMissionMarker;
 
 // What has to be done before the level is won
 UENUM(BlueprintType)
@@ -130,9 +133,13 @@ public:
     void GetLivingSurvivors(TArray<ASurvivor*>& OutSurvivors) const;
 
     // Counts the level's enemies, spawners, survivors and player, then starts the objective.
-    // Runs from BeginPlay, or from the level generator once a generated level is ready.
+// Runs from BeginPlay, or from the level generator once a generated level is ready.
     UFUNCTION(BlueprintCallable, Category = Objective)
     void StartMission();
+
+    // Level settings to use when no mission picked a preset. Can be empty.
+    UFUNCTION(BlueprintPure, Category = Level)
+    ULevelGenPreset* GetDefaultLevelPreset() const { return DefaultLevelPreset; }
 
 protected:
 
@@ -145,6 +152,9 @@ protected:
     // Player health hit zero. Shows the lose page.
     UFUNCTION()
     void HandlePlayerDeath(float Ratio);
+
+    // Listens for the player's death. Runs from BeginPlay so a death before the mission starts still loses.
+    void BindPlayerDeath();
 
     // Same results widget the win pickup uses
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Objective)
@@ -248,13 +258,18 @@ protected:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Defend)
     TArray<FDefendWave> DefendWaves;
 
-    // Actor Tag on the level markers where wave enemies appear
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Defend)
-    FName EnemySpawnTag;
+    // Markers where wave enemies appear, like Marker.EnemySpawn
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Defend, meta = (Categories = "Marker"))
+    FGameplayTag EnemySpawnTag;
 
     // Enemies appear at a random reachable point this far from a marker, so a wave doesn't stack up
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Defend, meta = (ClampMin = "0.0"))
     float SpawnScatterRadius;
+
+    // Wave enemies only use spawn markers at least this far from the player, so nothing appears on top of them.
+    // If every marker is closer, the farthest one is used.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Defend, meta = (ClampMin = "0.0"))
+    float MinSpawnDistanceFromPlayer;
 
     // The shelter was destroyed. Shows the lose screen.
     UFUNCTION()
@@ -276,6 +291,10 @@ protected:
     // Music that plays for the whole level. Leave empty to play none.
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Audio)
     USoundBase* LevelMusic;
+
+    // Level settings to use when no mission picked a preset, like the shelter hub for the shelter game mode
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Level)
+    TObjectPtr<ULevelGenPreset> DefaultLevelPreset;
 
 private:
 
@@ -323,9 +342,9 @@ private:
     UPROPERTY()
     AShelter* Shelter;
 
-    // Actors tagged EnemySpawnTag
+    // Markers with EnemySpawnTag
     UPROPERTY()
-    TArray<AActor*> SpawnPoints;
+    TArray<AMissionMarker*> SpawnPoints;
 
     // Wave being fought or waited on. -1 before the first.
     int32 CurrentWaveIndex;

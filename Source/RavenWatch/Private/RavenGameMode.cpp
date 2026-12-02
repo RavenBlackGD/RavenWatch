@@ -12,6 +12,7 @@
 #include "Survivor.h"
 #include "Shelter.h"
 #include "ProcLevelGenerator.h"
+#include "MissionMarker.h"
 #include "WBP_EndResults.h"
 #include "Blueprint/UserWidget.h"
 #include "Components/AudioComponent.h"
@@ -43,8 +44,8 @@ ARavenGameMode::ARavenGameMode()
     ObjectiveWaveIncomingFormat = NSLOCTEXT("Objective", "WaveIncoming", "Wave {Wave} of {Waves} in {Seconds}s");
     ObjectiveWaveActiveFormat = NSLOCTEXT("Objective", "WaveActive", "Wave {Wave} of {Waves}  |  Enemies: {Remaining}");
     ObjectiveShelterStatusFormat = NSLOCTEXT("Objective", "ShelterStatus", "Shelter {Health}%  |  Built {Built} / {Stages}");
-    EnemySpawnTag = TEXT("EnemySpawn");
     SpawnScatterRadius = 300.0f;
+    MinSpawnDistanceFromPlayer = 3000.0f;
     Shelter = nullptr;
     CurrentWaveIndex = -1;
     WaveSpawnsRemaining = 0;
@@ -77,6 +78,9 @@ void ARavenGameMode::BeginPlay()
         LevelMusicComponent = UGameplayStatics::SpawnSound2D(this, LevelMusic);
     }
 
+    // Dying while a generated level loads opens the lose screen
+    BindPlayerDeath();
+
     // A generated level starts the mission itself once its chunks and navmesh are ready
     if (TActorIterator<AProcLevelGenerator>(World))
     {
@@ -94,6 +98,13 @@ void ARavenGameMode::StartMission()
         return;
     }
     bMissionStarted = true;
+
+    // The player died while the level was loading. The lose screen is already up.
+    if (bPlayerLost)
+    {
+        UE_LOG(LogTemp, Log, TEXT("RavenGameMode: Player already lost. Mission not started."));
+        return;
+    }
 
     UWorld* World = GetWorld();
     if (World == nullptr)
@@ -121,24 +132,8 @@ void ARavenGameMode::StartMission()
         RegisterSurvivor(*It);
     }
 
-    for (TActorIterator<ABasePlayer> It(World); It; ++It)
-    {
-        ABasePlayer* Player = *It;
-        if (Player == nullptr)
-        {
-            continue;
-        }
-
-        if (UHealthComponent* Health = Player->FindComponentByClass<UHealthComponent>())
-        {
-            Health->OnDeath.AddDynamic(this, &ARavenGameMode::HandlePlayerDeath);
-        }
-        else
-        {
-            UE_LOG(LogTemp, Warning, TEXT("RavenGameMode: Player has no health component. Death will not open the lose menu."));
-        }
-        break;
-    }
+    // Already bound in BeginPlay. Again here in case the player spawned late. It never binds twice.
+    BindPlayerDeath();
 
     bTrackingObjective = LivingTargets > 0;
     UE_LOG(LogTemp, Log, TEXT("RavenGameMode: Living targets at start: %d. Survivors at start: %d."), LivingTargets, TotalSurvivors);
@@ -575,6 +570,30 @@ void ARavenGameMode::ShowWinScreen()
     PlayerController->FlushPressedKeys();
 }
 
+void ARavenGameMode::BindPlayerDeath()
+{
+    for (TActorIterator<ABasePlayer> It(GetWorld()); It; ++It)
+    {
+        ABasePlayer* Player = *It;
+        if (Player == nullptr)
+        {
+            continue;
+        }
+
+        if (UHealthComponent* Health = Player->FindComponentByClass<UHealthComponent>())
+        {
+            Health->OnDeath.AddUniqueDynamic(this, &ARavenGameMode::HandlePlayerDeath);
+        }
+        else
+        {
+            UE_LOG(LogTemp, Warning, TEXT("RavenGameMode: Player has no health component. Death will not open the lose menu."));
+        }
+        return;
+    }
+
+    UE_LOG(LogTemp, Warning, TEXT("RavenGameMode: No player found to watch for death yet."));
+}
+
 
 void ARavenGameMode::HandlePlayerDeath(float Ratio)
 {
@@ -662,11 +681,10 @@ void ARavenGameMode::StartDefend()
         ShelterHealth->OnHeal.AddDynamic(this, &ARavenGameMode::HandleShelterHealthChanged);
     }
 
-    SpawnPoints.Reset();
-    UGameplayStatics::GetAllActorsWithTag(this, EnemySpawnTag, SpawnPoints);
+    AMissionMarker::FindMarkers(this, EnemySpawnTag, SpawnPoints);
     if (SpawnPoints.Num() == 0)
     {
-        UE_LOG(LogTemp, Warning, TEXT("RavenGameMode: No actors tagged %s. No waves will spawn."), *EnemySpawnTag.ToString());
+        UE_LOG(LogTemp, Warning, TEXT("RavenGameMode: No markers with %s. Set Enemy Spawn Tag on the game mode and place markers. No waves will spawn."), *EnemySpawnTag.ToString());
         return;
     }
 
@@ -763,8 +781,38 @@ void ARavenGameMode::SpawnWaveEnemy()
         return;
     }
 
-    // Random marker, then a random reachable point near it
-    AActor* Marker = SpawnPoints[FMath::RandRange(0, SpawnPoints.Num() - 1)];
+    // A random marker far enough from the player. If every marker is too close, the farthest one.
+    const APawn* Player = UGameplayStatics::GetPlayerPawn(this, 0);
+    const float MinDistanceSq = FMath::Square(MinSpawnDistanceFromPlayer);
+    TArray<AActor*, TInlineAllocator<16>> FarEnough;
+    AActor* Farthest = nullptr;
+    float FarthestDistanceSq = -1.0f;
+    for (AMissionMarker* Point : SpawnPoints)
+    {
+        if (Point == nullptr)
+        {
+            continue;
+        }
+
+        const float DistanceSq = Player ? FVector::DistSquared(Point->GetActorLocation(), Player->GetActorLocation()) : MAX_flt;
+        if (DistanceSq >= MinDistanceSq)
+        {
+            FarEnough.Add(Point);
+        }
+        if (DistanceSq > FarthestDistanceSq)
+        {
+            FarthestDistanceSq = DistanceSq;
+            Farthest = Point;
+        }
+    }
+
+    AActor* Marker = FarEnough.Num() > 0 ? FarEnough[FMath::RandRange(0, FarEnough.Num() - 1)] : Farthest;
+    if (FarEnough.Num() == 0)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RavenGameMode: Every spawn marker is within %.0f of the player. Using the farthest one."), MinSpawnDistanceFromPlayer);
+    }
+
+    // Then a random reachable point near the marker
     FVector Location = Marker ? Marker->GetActorLocation() : FVector::ZeroVector;
     if (UNavigationSystemV1* NavSys = UNavigationSystemV1::GetCurrent(World))
     {
@@ -918,6 +966,9 @@ FText ARavenGameMode::GetDefendObjectiveText() const
     Args.Add(TEXT("Waves"), DefendWaves.Num());
     Args.Add(TEXT("Seconds"), GetSecondsToNextWave());
     Args.Add(TEXT("Remaining"), GetDefendEnemiesRemaining());
+    Args.Add(TEXT("Health"), FMath::RoundToInt(Shelter->GetHealthRatio() * 100.0f));
+    Args.Add(TEXT("Built"), Shelter->GetBuiltStages());
+    Args.Add(TEXT("Stages"), Shelter->GetTotalStages());
 
     const FText WaveLine = FText::Format(bWaveActive ? ObjectiveWaveActiveFormat : ObjectiveWaveIncomingFormat, Args);
     const FText ShelterLine = FText::Format(ObjectiveShelterStatusFormat, Args);

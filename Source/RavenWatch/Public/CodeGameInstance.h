@@ -11,6 +11,7 @@ class UAttributeSetBase;
 class ABasePlayer;
 class USoundMix;
 class USoundClass;
+class UMissionDefinition;
 
 USTRUCT(BlueprintType)
 struct FSessionAttributeValue
@@ -83,6 +84,22 @@ public:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Session")
 	FGameSessionData SessionData;
+
+	// The empty map every generated mission loads into, like ProcLevel_Shell
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Missions")
+	TSoftObjectPtr<UWorld> MissionShellMap;
+
+	// Loads the shell map with this mission's game mode. The level generator reads the mission from here.
+	UFUNCTION(BlueprintCallable, Category = "Missions")
+	void LoadMission(UMissionDefinition* Mission);
+
+	// The mission being played, or none on hand-made levels
+	UFUNCTION(BlueprintPure, Category = "Missions")
+	UMissionDefinition* GetCurrentMission() const { return CurrentMission; }
+
+	// Console test, for example: LoadMissionByName DA_Mission_ClearTest
+	UFUNCTION(Exec)
+	void LoadMissionByName(const FString& AssetName);
 
 	// Audio settings. 0 to 100 to match the settings sliders.
 	// These live outside SessionData so ResetSession() does not touch them.
@@ -199,6 +216,10 @@ private:
 
 	FDelegateHandle PostLoadMapHandle;
 	TWeakObjectPtr<UWorld> MixPushedWorld;
+
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMissionDefinition> CurrentMission;
 
 	static const FString SaveSlotName;
 	static const int32 SaveUserIndex;

@@ -12,6 +12,9 @@
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
 #include "RavenSaveGame.h"
+#include "MissionDefinition.h"
+#include "RavenGameMode.h"
+#include "Engine/AssetManager.h"
 #include "Misc/Paths.h"
 #include "Misc/ConfigCacheIni.h"
 #include "HAL/IConsoleManager.h"
@@ -152,6 +155,7 @@ void UCodeGameInstance::ResetSession()
 {
 	SessionData.Reset();
 	CurrentLevelIndex = SessionData.CurrentLevelIndex;
+	CurrentMission = nullptr;
 }
 
 bool UCodeGameInstance::IsSessionActive() const
@@ -215,8 +219,49 @@ void UCodeGameInstance::LoadLevelSafe(int32 Index)
 	CurrentLevelIndex = Index;
 	SessionData.CurrentLevelIndex = CurrentLevelIndex;
 	SessionData.bSessionActive = true;
+	CurrentMission = nullptr;
 
 	TravelToLevel(GameLevels[Index].ToString());
+}
+
+void UCodeGameInstance::LoadMission(UMissionDefinition* Mission)
+{
+	if (Mission == nullptr)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("UCodeGameInstance: LoadMission was given no mission."));
+		return;
+	}
+
+	if (Mission->GameMode.IsNull() || MissionShellMap.IsNull())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("UCodeGameInstance: Mission %s needs a Game Mode, and the game instance needs a Mission Shell Map."), *Mission->GetName());
+		return;
+	}
+
+	CurrentMission = Mission;
+	SessionData.bSessionActive = true;
+
+	// The shell map, told which game mode to run
+	const FString Url = FString::Printf(TEXT("%s?game=%s"),
+		*MissionShellMap.ToSoftObjectPath().GetLongPackageName(),
+		*Mission->GameMode.ToSoftObjectPath().ToString());
+
+	UE_LOG(LogTemp, Log, TEXT("UCodeGameInstance: Loading mission %s: %s"), *Mission->GetName(), *Url);
+	TravelToLevel(Url);
+}
+
+void UCodeGameInstance::LoadMissionByName(const FString& AssetName)
+{
+	// Missions are found by the Asset Manager, by asset name, like DA_Mission_ClearTest
+	const FPrimaryAssetId Id(TEXT("MissionDefinition"), FName(*AssetName));
+	UMissionDefinition* Mission = Cast<UMissionDefinition>(UAssetManager::Get().GetPrimaryAssetPath(Id).TryLoad());
+	if (Mission == nullptr)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("UCodeGameInstance: No mission named %s in the Missions folder."), *AssetName);
+		return;
+	}
+
+	LoadMission(Mission);
 }
 
 void UCodeGameInstance::QuitToMenu()

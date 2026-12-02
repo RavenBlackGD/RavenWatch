@@ -705,6 +705,10 @@ void ABasePlayer::HandleDeath(float Ratio)
 		HUDWidget->SetHealth(0.0f);
 	}
 
+	// Stop dead, so a fall into the kill plane doesn't keep falling behind the lose screen
+	GetCharacterMovement()->StopMovementImmediately();
+	GetCharacterMovement()->DisableMovement();
+
 	APlayerController* PlayerController = Cast<APlayerController>(GetController());
 	if (PlayerController)
 	{

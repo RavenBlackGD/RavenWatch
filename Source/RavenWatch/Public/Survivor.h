@@ -8,6 +8,7 @@
 #include "AITypes.h"
 #include "Navigation/PathFollowingComponent.h"
 #include "GenericTeamAgentInterface.h"
+#include "GameplayTagContainer.h"
 #include "Survivor.generated.h"
 
 class UHealthComponent;
@@ -115,13 +116,13 @@ protected:
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Escape, meta = (ClampMin = "0.0"))
     float RunSpeed;
 
-    // Where to run. Leave empty to use the level's nearest actor tagged Escape Point Tag, then the Player Start.
+    // Where to run. Leave empty to use the nearest marker with Escape Point Tag, then the Player Start.
     UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category = Escape)
     AActor* EscapePoint;
 
-    // With no Escape Point set, run to the nearest actor with this tag
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Escape)
-    FName EscapePointTag;
+    // With no Escape Point set, run to the nearest marker with this tag, like Marker.SurvivorExit
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Escape, meta = (Categories = "Marker"))
+    FGameplayTag EscapePointTag;
 
     // How close to the escape point counts as out of the map
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Escape, meta = (ClampMin = "0.0"))
