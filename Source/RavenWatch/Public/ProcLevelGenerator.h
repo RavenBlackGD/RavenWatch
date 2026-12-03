@@ -92,6 +92,7 @@ private:
     bool PickChunks(FRandomStream& Stream, TArray<FPlacement>& OutPlacements) const;
     bool PickChunk(const FIntPoint& Key, const FCell& Cell, FRandomStream& Stream, const TArray<int32>& UseCounts, const TMap<FIntPoint, int32>& CellChunks, int32& OutChunk, int32& OutTurns) const;
     bool ChunkAllowedAt(int32 ChunkIndex, const FIntPoint& Key, const FCell& Cell, const TArray<int32>& UseCounts) const;
+    bool SpawnRulesFit(const TArray<FPlacement>& Placements) const;
     bool IsEdgeCell(const FIntPoint& Key) const;
     void LoadChunks(const TArray<FPlacement>& Placements);
     void LoadChunk(const FPlacement& Placement);

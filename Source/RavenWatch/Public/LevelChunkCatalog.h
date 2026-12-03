@@ -130,6 +130,12 @@ struct FLevelChunk
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Placement)
     TArray<ELevelLayoutType> AllowedLayouts;
 
+
+    // How many markers of each tag this chunk has, like Marker.SpawnerSpot = 2.
+    // Filled in by Refresh Marker Counts on the catalog, so the generator can check spawn rules before loading anything.
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = Markers)
+    TMap<FGameplayTag, int32> MarkerCounts;
+
     // Bit 0 North, 1 East, 2 South, 3 West
     uint8 GetOpenMask() const
     {
@@ -150,7 +156,12 @@ public:
 
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Chunks)
     TArray<FLevelChunk> Chunks;
+
+    // Opens each chunk's map and counts its Mission Markers by tag. Press again after adding, removing or retagging markers, then save.
+    UFUNCTION(CallInEditor, Category = Chunks)
+    void RefreshMarkerCounts();
 };
+
 // One kind of actor a mission places on chunk markers after the level is built,
 // like survivors on SurvivorSpot markers or spawners on SpawnerSpot markers
 USTRUCT(BlueprintType)

@@ -295,6 +295,13 @@ bool UCodeGameInstance::SaveAndQuit()
 
 void UCodeGameInstance::ReplayCurrentLevel()
 {
+	// A mission replays through LoadMission so its game mode comes along. With no Fixed Seed it builds a new layout.
+	if (CurrentMission)
+	{
+		LoadMission(CurrentMission);
+		return;
+	}
+
 	if (UWorld* World = GetWorld())
 	{
 		FString MapName = World->GetMapName();

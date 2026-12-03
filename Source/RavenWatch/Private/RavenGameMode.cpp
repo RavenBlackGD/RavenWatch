@@ -526,6 +526,8 @@ void ARavenGameMode::CheckObjective()
 
 void ARavenGameMode::ShowWinScreen()
 {
+    UE_LOG(LogTemp, Log, TEXT("RavenGameMode: Mission won (%s)."), *UEnum::GetDisplayValueAsText(EndRule).ToString());
+
     UWorld* World = GetWorld();
     if (World == nullptr)
     {
@@ -609,6 +611,8 @@ void ARavenGameMode::HandlePlayerDeath(float Ratio)
 
 void ARavenGameMode::ShowLoseScreen()
 {
+    UE_LOG(LogTemp, Log, TEXT("RavenGameMode: Mission lost (%s)."), *UEnum::GetDisplayValueAsText(EndRule).ToString());
+
     UWorld* World = GetWorld();
     if (World == nullptr)
     {

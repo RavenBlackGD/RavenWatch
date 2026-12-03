@@ -46,7 +46,7 @@ public:
     virtual FGenericTeamId GetGenericTeamId() const override;
     virtual void SetGenericTeamId(const FGenericTeamId& NewTeamId) override;
 
-    // The game mode listens to this in step 2 to count saved and lost
+    // The game mode listens to this to count saved and lost survivors
     UPROPERTY(BlueprintAssignable, Category = Survivor)
     FSurvivorFinished OnSurvivorFinished;
 

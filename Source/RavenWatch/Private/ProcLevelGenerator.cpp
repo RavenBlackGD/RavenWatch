@@ -5,6 +5,8 @@
 #include "RavenGameMode.h"
 #include "LevelGenPreset.h"
 #include "MissionMarker.h"
+#include "CodeGameInstance.h"
+#include "MissionDefinition.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/LevelStreamingDynamic.h"
@@ -82,17 +84,38 @@ void AProcLevelGenerator::BeginPlay()
 
 void AProcLevelGenerator::Generate()
 {
-    // The game mode's preset wins. Without one, use this actor's own Settings.
+    // The mission picked in the selector wins, then the game mode's preset, then this actor's own Settings
     Active = Settings;
     FString SettingsSource = TEXT("the generator's own Settings");
 
-    if (const ARavenGameMode* GameMode = GetWorld()->GetAuthGameMode<ARavenGameMode>())
+    const ARavenGameMode* GameMode = GetWorld()->GetAuthGameMode<ARavenGameMode>();
+    const UCodeGameInstance* GameInstance = GetGameInstance<UCodeGameInstance>();
+    const UMissionDefinition* Mission = GameInstance ? GameInstance->GetCurrentMission() : nullptr;
+
+    // Only use the mission if this level is running its game mode, so a leftover mission never builds the wrong map
+    if (Mission != nullptr && (GameMode == nullptr || Mission->GameMode.Get() != GameMode->GetClass()))
     {
-        if (const ULevelGenPreset* Preset = GameMode->GetDefaultLevelPreset())
-        {
-            Active = Preset->Settings;
-            SettingsSource = FString::Printf(TEXT("preset %s on game mode %s"), *Preset->GetName(), *GameMode->GetClass()->GetName());
-        }
+        UE_LOG(LogTemp, Warning, TEXT("ProcLevelGenerator: Mission %s is for a different game mode. Ignoring it."), *Mission->GetName());
+        Mission = nullptr;
+    }
+
+    if (Mission != nullptr && Mission->LevelPreset != nullptr)
+    {
+        Active = Mission->LevelPreset->Settings;
+        SettingsSource = FString::Printf(TEXT("preset %s from mission %s"), *Mission->LevelPreset->GetName(), *Mission->GetName());
+    }
+    else if (GameMode != nullptr && GameMode->GetDefaultLevelPreset() != nullptr)
+    {
+        const ULevelGenPreset* Preset = GameMode->GetDefaultLevelPreset();
+        Active = Preset->Settings;
+        SettingsSource = FString::Printf(TEXT("preset %s on game mode %s"), *Preset->GetName(), *GameMode->GetClass()->GetName());
+    }
+
+    // A mission's fixed seed always builds the same level for that mission
+    if (Mission != nullptr && Mission->FixedSeed != 0)
+    {
+        Active.Seed = Mission->FixedSeed;
+        SettingsSource += FString::Printf(TEXT(", fixed seed %d"), Mission->FixedSeed);
     }
     UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: Using %s."), *SettingsSource);
 
@@ -115,12 +138,13 @@ void AProcLevelGenerator::Generate()
     bool bBuilt = false;
     for (int32 Attempt = 0; Attempt < Active.MaxAttempts && !bBuilt; ++Attempt)
     {
-        bBuilt = BuildLayout(Stream) && PickChunks(Stream, Placements);
+        // A layout is kept only if every cell gets a chunk and the chunks have enough markers for the spawn rules
+        bBuilt = BuildLayout(Stream) && PickChunks(Stream, Placements) && SpawnRulesFit(Placements);
     }
 
     if (!bBuilt)
     {
-        UE_LOG(LogTemp, Error, TEXT("ProcLevelGenerator: Seed %d gave no layout the catalog can fill in %d tries."), UsedSeed, Active.MaxAttempts);
+        UE_LOG(LogTemp, Error, TEXT("ProcLevelGenerator: Seed %d gave no usable layout in %d tries. Either the catalog can't fill it, or the spawn rules need more markers than the chunks have. If chunk markers changed, press Refresh Marker Counts on the catalog."), UsedSeed, Active.MaxAttempts);
         return;
     }
 
@@ -1080,6 +1104,75 @@ void AProcLevelGenerator::FinishLoading()
 
     NavWaitStart = GetWorld()->GetTimeSeconds();
     GetWorldTimerManager().SetTimer(NavTimer, this, &AProcLevelGenerator::CheckNavigation, Active.NavCheckInterval, true);
+}
+
+bool AProcLevelGenerator::SpawnRulesFit(const TArray<FPlacement>& Placements) const
+{
+    if (Active.SpawnRules.Num() == 0)
+    {
+        return true;
+    }
+
+    // Markers each cell has left, from the catalog's counts for the chunk placed there
+    TMap<FIntPoint, TMap<FGameplayTag, int32>> Left;
+    for (const FPlacement& Placement : Placements)
+    {
+        Left.Add(Placement.Cell, Active.Catalog->Chunks[Placement.Chunk].MarkerCounts);
+    }
+
+    // Same filters as ApplySpawnRules. Each rule holds back its Count Min so later rules can't count those markers.
+    for (const FMissionSpawnRule& Rule : Active.SpawnRules)
+    {
+        if (!Rule.ActorClass || !Rule.MarkerTag.IsValid() || Rule.CountMin <= 0)
+        {
+            continue;
+        }
+
+        int32 Needed = Rule.CountMin;
+        for (TPair<FIntPoint, TMap<FGameplayTag, int32>>& Pair : Left)
+        {
+            if (Needed == 0)
+            {
+                break;
+            }
+
+            const FCell& Cell = Cells.FindChecked(Pair.Key);
+            const int32 Distance = CellsFromStart(Pair.Key, Cell.DistanceFromStart);
+            if (Distance < Rule.MinCellsFromStart || (Rule.MaxCellsFromStart > 0 && Distance > Rule.MaxCellsFromStart))
+            {
+                continue;
+            }
+
+            int32 CellRoom = Rule.MaxPerCell > 0 ? Rule.MaxPerCell : MAX_int32;
+            for (TPair<FGameplayTag, int32>& Count : Pair.Value)
+            {
+                if (Needed == 0 || CellRoom == 0)
+                {
+                    break;
+                }
+
+                // A marker counts if its tag is the rule's tag or one under it, like FindMarkers
+                if (!Count.Key.MatchesTag(Rule.MarkerTag))
+                {
+                    continue;
+                }
+
+                const int32 Take = FMath::Min3(Count.Value, CellRoom, Needed);
+                Count.Value -= Take;
+                CellRoom -= Take;
+                Needed -= Take;
+            }
+        }
+
+        if (Needed > 0)
+        {
+            UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: Layout thrown out. Spawn rule %s needs %d on %s, only %d fit."),
+                *Rule.ActorClass->GetName(), Rule.CountMin, *Rule.MarkerTag.ToString(), Rule.CountMin - Needed);
+            return false;
+        }
+    }
+
+    return true;
 }
 
 void AProcLevelGenerator::ApplySpawnRules()
