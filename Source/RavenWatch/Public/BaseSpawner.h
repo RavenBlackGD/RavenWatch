@@ -33,6 +33,10 @@ public:
     virtual FGenericTeamId GetGenericTeamId() const override;
     virtual void SetGenericTeamId(const FGenericTeamId& NewTeamId) override;
 
+    // Stops making enemies for good. The spawner stays and can still be shot.
+    UFUNCTION(BlueprintCallable, Category = Spawner)
+    void StopSpawning();
+
 protected:
 
     // Called when the game starts or when spawned

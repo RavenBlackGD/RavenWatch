@@ -6,8 +6,8 @@
 
 UCharacterAnimation::UCharacterAnimation()
     : Velocity(0.0f)
-    , Direction(0.0f)
     , bIsInAir(false)
+    , Direction(0.0f)
     , FireAsset(nullptr)
     , ReloadAsset(nullptr)
     , ActionSlotName(TEXT("ActionSlot"))

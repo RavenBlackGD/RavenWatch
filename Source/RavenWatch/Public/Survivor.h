@@ -8,12 +8,14 @@
 #include "AITypes.h"
 #include "Navigation/PathFollowingComponent.h"
 #include "GenericTeamAgentInterface.h"
+#include "GameplayTagContainer.h"
 #include "Survivor.generated.h"
 
 class UHealthComponent;
 class UAnimSequenceBase;
 class UAnimMontage;
 class ASurvivor;
+class AExitZone;
 
 // Where this survivor is in the rescue
 UENUM(BlueprintType)
@@ -22,6 +24,7 @@ enum class ESurvivorState : uint8
     Trapped     UMETA(DisplayName = "Trapped"),
     StandingUp  UMETA(DisplayName = "Standing Up"),
     Fleeing     UMETA(DisplayName = "Fleeing"),
+    Following   UMETA(DisplayName = "Following"),
     Escaped     UMETA(DisplayName = "Escaped"),
     Lost        UMETA(DisplayName = "Lost")
 };
@@ -45,7 +48,7 @@ public:
     virtual FGenericTeamId GetGenericTeamId() const override;
     virtual void SetGenericTeamId(const FGenericTeamId& NewTeamId) override;
 
-    // The game mode listens to this in step 2 to count saved and lost
+    // The game mode listens to this to count saved and lost survivors
     UPROPERTY(BlueprintAssignable, Category = Survivor)
     FSurvivorFinished OnSurvivorFinished;
 
@@ -75,6 +78,12 @@ public:
 
     // Called by the game mode on missions where enemies hunt survivors. Lets them be hurt from the start.
     void SetHuntedByEnemies(bool bHunted);
+
+    // Called by the game mode on Escort missions. Once freed, they follow the player instead of running to an exit.
+    void SetFollowsPlayer(bool bFollow) { bFollowsPlayer = bFollow; }
+
+    // Skips the rescue. They stand up already free and follow the player. Used for the survivors an Escort mission starts with.
+    void JoinPlayer();
 
     // Called by enemies chasing or shooting this survivor, and when they take damage
     void MarkThreatened();
@@ -115,17 +124,33 @@ protected:
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Escape, meta = (ClampMin = "0.0"))
     float RunSpeed;
 
-    // Where to run. Leave empty to use the level's nearest actor tagged Escape Point Tag, then the Player Start.
+    // Where to run. Leave empty to use the nearest marker with Escape Point Tag, then the Player Start.
     UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category = Escape)
     AActor* EscapePoint;
 
-    // With no Escape Point set, run to the nearest actor with this tag
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Escape)
-    FName EscapePointTag;
+    // With no Escape Point set, run to the nearest marker with this tag, like Marker.SurvivorExit
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Escape, meta = (Categories = "Marker"))
+    FGameplayTag EscapePointTag;
 
     // How close to the escape point counts as out of the map
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Escape, meta = (ClampMin = "0.0"))
     float EscapeRadius;
+
+    // Escort missions: how close behind the player they stop
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Escort, meta = (ClampMin = "50.0"))
+    float FollowDistance;
+
+    // Escort missions: seconds between checks for the player and the exit zones
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Escort, meta = (ClampMin = "0.05"))
+    float FollowCheckInterval;
+
+    // Escort missions: below this speed in cm/s they count as standing still
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Escort, meta = (ClampMin = "0.0"))
+    float FollowStillSpeed;
+
+    // Escort missions: loops on the whole body while they stand still. Leave empty to use the Anim Blueprint idle.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Escort)
+    UAnimSequenceBase* FollowIdleAnim;
 
     // Loops while trapped. Leave empty to use the Anim Blueprint idle.
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Animation)
@@ -200,6 +225,29 @@ private:
     // Set by the game mode when enemies on this mission go after survivors
     bool bHuntedByEnemies;
 
+    // Set by the game mode on Escort missions
+    bool bFollowsPlayer;
+
+    // Keeps them moving after the player and checks for an exit zone
+    FTimerHandle FollowTimerHandle;
+
+    // The exit zone the player is standing in, which they walk into instead of stopping behind the player
+    TWeakObjectPtr<AExitZone> ExitTarget;
+
+    // Moves toward the player if they are too far away, and escapes once inside an exit zone
+    void UpdateFollow();
+
+    // The looping Flee Run Anim, so it can be stopped while they stand still
+    UPROPERTY()
+    TObjectPtr<UAnimMontage> FleeRunMontage;
+
+    // The looping Follow Idle Anim
+    UPROPERTY()
+    TObjectPtr<UAnimMontage> FollowIdleMontage;
+
+    // Plays Flee Run Anim while moving and Follow Idle Anim while standing still
+    void UpdateRunAnim();
+
     // World time of the last threat
     float LastThreatenedTime;
 
@@ -215,7 +263,7 @@ private:
     // Plays the next flee clip and schedules the one after it
     void PlayNextFleeAnim();
 
-    // Hands the body back to the Anim Blueprint and runs to the escape point
+    // Hands the body back to the Anim Blueprint and runs to the escape point, or follows the player on Escort missions
     void StartFleeing();
 
     // Counts as saved and leaves the map

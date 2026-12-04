@@ -7,6 +7,7 @@
 #include "PlayerHUD.generated.h"
 
 class UCanvasPanel;
+class UTexture2D;
 
 UCLASS()
 class RAVENWATCH_API UPlayerHUD : public UUserWidget
@@ -97,6 +98,28 @@ protected:
 
     // Places a marker over every trapped survivor, or on the screen edge pointing at them
     void UpdateSurvivorMarkers();
+
+    // Shows one marker at a world location with its distance, or on the screen edge with an arrow when off-screen
+    void PlaceMarker(UUserWidget* Marker, const FVector& WorldLocation, const FLinearColor& Color);
+
+    // Points at the game mode's waypoint: the next area's start while heading there, or the exit on a Reach the Exit mission
+    void UpdateNextAreaMarker();
+
+    // Widget Blueprint for the next area marker. Uses Survivor Marker Class when empty.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "HUD|Next Area Marker")
+    TSubclassOf<UUserWidget> NextAreaMarkerClass;
+
+    // Icon put in the marker's icon Image. Keeps the widget's own icon when empty.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "HUD|Next Area Marker")
+    TObjectPtr<UTexture2D> NextAreaIcon;
+
+    // Icon and arrow color for the next area marker
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "HUD|Next Area Marker")
+    FLinearColor NextAreaColor = FLinearColor(1.0f, 0.8f, 0.1f, 1.0f);
+
+    // Made the first time it is needed
+    UPROPERTY()
+    TObjectPtr<UUserWidget> NextAreaMarker;
 
     // Full-screen Canvas Panel named MarkerLayer in the widget. No markers without it.
     UPROPERTY(meta = (BindWidgetOptional))

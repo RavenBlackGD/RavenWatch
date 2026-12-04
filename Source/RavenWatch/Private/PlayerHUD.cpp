@@ -17,6 +17,7 @@
 #include "Components/CanvasPanelSlot.h"
 #include "Survivor.h"
 #include "TimerManager.h"
+#include "Engine/Texture2D.h"
 
 UPlayerHUD::UPlayerHUD(const FObjectInitializer& ObjectInitializer)
     : Super(ObjectInitializer)
@@ -76,6 +77,7 @@ void UPlayerHUD::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
     Super::NativeTick(MyGeometry, InDeltaTime);
     UpdateAimTrace();
     UpdateSurvivorMarkers();
+    UpdateNextAreaMarker();
 }
 
 // Return the latest aim point
@@ -373,25 +375,6 @@ void UPlayerHUD::UpdateSurvivorMarkers()
         MarkerPool.Add(Marker);
     }
 
-    const FVector2D LayerSize = MarkerLayer->GetCachedGeometry().GetLocalSize();
-    int32 ViewX = 0;
-    int32 ViewY = 0;
-    if (PC)
-    {
-        PC->GetViewportSize(ViewX, ViewY);
-    }
-    const bool bCanPlace = PC && ViewX > 0 && ViewY > 0 && !LayerSize.IsNearlyZero();
-
-    FVector CameraLocation = FVector::ZeroVector;
-    FRotator CameraRotation = FRotator::ZeroRotator;
-    if (PC)
-    {
-        PC->GetPlayerViewPoint(CameraLocation, CameraRotation);
-    }
-
-    const FVector2D Center = LayerSize * 0.5f;
-    const FVector2D Half = Center - FVector2D(MarkerEdgeMargin, MarkerEdgeMargin);
-
     for (int32 Index = 0; Index < MarkerPool.Num(); ++Index)
     {
         UUserWidget* Marker = MarkerPool[Index];
@@ -400,76 +383,149 @@ void UPlayerHUD::UpdateSurvivorMarkers()
             continue;
         }
 
-        if (!bCanPlace || Index >= Trapped.Num())
+        if (Index >= Trapped.Num())
         {
             Marker->SetVisibility(ESlateVisibility::Collapsed);
             continue;
         }
 
-        const FVector Target = Trapped[Index]->GetActorLocation() + FVector(0.0f, 0.0f, MarkerHeight);
-
-        // Where the target is relative to the camera
-        const FVector Local = CameraRotation.UnrotateVector(Target - CameraLocation);
-
-        FVector2D ScreenPixels;
-        const bool bProjected = Local.X > 0.0f && PC->ProjectWorldLocationToScreen(Target, ScreenPixels, true);
-
-        // Viewport pixels to this canvas's units
-        FVector2D Position = bProjected
-            ? FVector2D(ScreenPixels.X * LayerSize.X / ViewX, ScreenPixels.Y * LayerSize.Y / ViewY)
-            : Center;
-
-        const bool bOffScreen = !bProjected
-            || FMath::Abs(Position.X - Center.X) > Half.X
-            || FMath::Abs(Position.Y - Center.Y) > Half.Y;
-
-        float ArrowAngle = 0.0f;
-        if (bOffScreen)
-        {
-            // Point from the screen centre toward the survivor, then push out to the edge
-            FVector2D Direction(Local.Y, -Local.Z);
-            if (Direction.IsNearlyZero())
-            {
-                Direction = FVector2D(0.0f, 1.0f);
-            }
-            const float ScaleX = Half.X / FMath::Max(FMath::Abs(Direction.X), KINDA_SMALL_NUMBER);
-            const float ScaleY = Half.Y / FMath::Max(FMath::Abs(Direction.Y), KINDA_SMALL_NUMBER);
-            Position = Center + Direction * FMath::Min(ScaleX, ScaleY);
-
-            // The arrow is drawn pointing up, so add 90 degrees
-            ArrowAngle = FMath::RadiansToDegrees(FMath::Atan2(Direction.Y, Direction.X)) + 90.0f;
-        }
-
-        if (UCanvasPanelSlot* MarkerSlot = Cast<UCanvasPanelSlot>(Marker->Slot))
-        {
-            MarkerSlot->SetPosition(Position);
-        }
-
-        if (UTextBlock* Distance = Cast<UTextBlock>(Marker->GetWidgetFromName(MarkerDistanceTextName)))
-        {
-            FFormatNamedArguments Args;
-            Args.Add(TEXT("Meters"), FMath::RoundToInt(FVector::Dist(Trapped[Index]->GetActorLocation(), PlayerLocation) / 100.0f));
-            Distance->SetText(FText::Format(MarkerDistanceFormat, Args));
-        }
-
-        const FLinearColor MarkerColor = Trapped[Index]->IsThreatened() ? MarkerThreatColor : MarkerSafeColor;
-
-        if (UImage* Icon = Cast<UImage>(Marker->GetWidgetFromName(MarkerIconName)))
-        {
-            Icon->SetColorAndOpacity(MarkerColor);
-        }
-
-        if (UWidget* Arrow = Marker->GetWidgetFromName(MarkerArrowName))
-        {
-            Arrow->SetVisibility(bOffScreen ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
-            Arrow->SetRenderTransformAngle(ArrowAngle);
-
-            if (UTextBlock* ArrowText = Cast<UTextBlock>(Arrow))
-            {
-                ArrowText->SetColorAndOpacity(FSlateColor(MarkerColor));
-            }
-        }
-
-        Marker->SetVisibility(ESlateVisibility::HitTestInvisible);
+        const ASurvivor* Survivor = Trapped[Index];
+        PlaceMarker(Marker, Survivor->GetActorLocation(), Survivor->IsThreatened() ? MarkerThreatColor : MarkerSafeColor);
     }
+}
+
+void UPlayerHUD::PlaceMarker(UUserWidget* Marker, const FVector& WorldLocation, const FLinearColor& Color)
+{
+    APlayerController* PC = GetOwningPlayer();
+    if (Marker == nullptr || PC == nullptr || MarkerLayer == nullptr)
+    {
+        return;
+    }
+
+    const FVector2D LayerSize = MarkerLayer->GetCachedGeometry().GetLocalSize();
+    int32 ViewX = 0;
+    int32 ViewY = 0;
+    PC->GetViewportSize(ViewX, ViewY);
+    if (ViewX <= 0 || ViewY <= 0 || LayerSize.IsNearlyZero())
+    {
+        Marker->SetVisibility(ESlateVisibility::Collapsed);
+        return;
+    }
+
+    FVector CameraLocation = FVector::ZeroVector;
+    FRotator CameraRotation = FRotator::ZeroRotator;
+    PC->GetPlayerViewPoint(CameraLocation, CameraRotation);
+
+    const FVector2D Center = LayerSize * 0.5f;
+    const FVector2D Half = Center - FVector2D(MarkerEdgeMargin, MarkerEdgeMargin);
+
+    const FVector Target = WorldLocation + FVector(0.0f, 0.0f, MarkerHeight);
+
+    // Where the target is relative to the camera
+    const FVector Local = CameraRotation.UnrotateVector(Target - CameraLocation);
+
+    FVector2D ScreenPixels = FVector2D::ZeroVector;
+    const bool bProjected = Local.X > 0.0f && PC->ProjectWorldLocationToScreen(Target, ScreenPixels, true);
+
+    // Viewport pixels to this canvas's units
+    FVector2D Position = bProjected
+        ? FVector2D(ScreenPixels.X * LayerSize.X / ViewX, ScreenPixels.Y * LayerSize.Y / ViewY)
+        : Center;
+
+    const bool bOffScreen = !bProjected
+        || FMath::Abs(Position.X - Center.X) > Half.X
+        || FMath::Abs(Position.Y - Center.Y) > Half.Y;
+
+    float ArrowAngle = 0.0f;
+    if (bOffScreen)
+    {
+        // Point from the screen centre toward the target, then push out to the edge
+        FVector2D Direction(Local.Y, -Local.Z);
+        if (Direction.IsNearlyZero())
+        {
+            Direction = FVector2D(0.0f, 1.0f);
+        }
+        const float ScaleX = Half.X / FMath::Max(FMath::Abs(Direction.X), KINDA_SMALL_NUMBER);
+        const float ScaleY = Half.Y / FMath::Max(FMath::Abs(Direction.Y), KINDA_SMALL_NUMBER);
+        Position = Center + Direction * FMath::Min(ScaleX, ScaleY);
+
+        // The arrow is drawn pointing up, so add 90 degrees
+        ArrowAngle = FMath::RadiansToDegrees(FMath::Atan2(Direction.Y, Direction.X)) + 90.0f;
+    }
+
+    if (UCanvasPanelSlot* MarkerSlot = Cast<UCanvasPanelSlot>(Marker->Slot))
+    {
+        MarkerSlot->SetPosition(Position);
+    }
+
+    if (UTextBlock* Distance = Cast<UTextBlock>(Marker->GetWidgetFromName(MarkerDistanceTextName)))
+    {
+        const APawn* PlayerPawn = GetOwningPlayerPawn();
+        const FVector PlayerLocation = PlayerPawn ? PlayerPawn->GetActorLocation() : CameraLocation;
+        FFormatNamedArguments Args;
+        Args.Add(TEXT("Meters"), FMath::RoundToInt(FVector::Dist(WorldLocation, PlayerLocation) / 100.0f));
+        Distance->SetText(FText::Format(MarkerDistanceFormat, Args));
+    }
+
+    if (UImage* Icon = Cast<UImage>(Marker->GetWidgetFromName(MarkerIconName)))
+    {
+        Icon->SetColorAndOpacity(Color);
+    }
+
+    if (UWidget* Arrow = Marker->GetWidgetFromName(MarkerArrowName))
+    {
+        Arrow->SetVisibility(bOffScreen ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
+        Arrow->SetRenderTransformAngle(ArrowAngle);
+
+        if (UTextBlock* ArrowText = Cast<UTextBlock>(Arrow))
+        {
+            ArrowText->SetColorAndOpacity(FSlateColor(Color));
+        }
+    }
+
+    Marker->SetVisibility(ESlateVisibility::HitTestInvisible);
+}
+
+void UPlayerHUD::UpdateNextAreaMarker()
+{
+    const ARavenGameMode* GameMode = GetWorld() ? GetWorld()->GetAuthGameMode<ARavenGameMode>() : nullptr;
+    FVector Location = FVector::ZeroVector;
+    if (GameMode == nullptr || !GameMode->GetWaypoint(Location))
+    {
+        if (NextAreaMarker)
+        {
+            NextAreaMarker->SetVisibility(ESlateVisibility::Collapsed);
+        }
+        return;
+    }
+
+    if (NextAreaMarker == nullptr)
+    {
+        const TSubclassOf<UUserWidget> MarkerClass = NextAreaMarkerClass ? NextAreaMarkerClass : SurvivorMarkerClass;
+        APlayerController* PC = GetOwningPlayer();
+        if (MarkerLayer == nullptr || MarkerClass == nullptr || PC == nullptr)
+        {
+            return;
+        }
+
+        NextAreaMarker = CreateWidget<UUserWidget>(PC, MarkerClass);
+        if (NextAreaMarker == nullptr)
+        {
+            return;
+        }
+        if (UCanvasPanelSlot* NewSlot = MarkerLayer->AddChildToCanvas(NextAreaMarker))
+        {
+            NewSlot->SetAutoSize(true);
+            NewSlot->SetAlignment(FVector2D(0.5f, 0.5f));
+        }
+        if (NextAreaIcon)
+        {
+            if (UImage* Icon = Cast<UImage>(NextAreaMarker->GetWidgetFromName(MarkerIconName)))
+            {
+                Icon->SetBrushFromTexture(NextAreaIcon);
+            }
+        }
+    }
+
+    PlaceMarker(NextAreaMarker, Location, NextAreaColor);
 }

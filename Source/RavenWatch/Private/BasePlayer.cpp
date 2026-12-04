@@ -705,6 +705,10 @@ void ABasePlayer::HandleDeath(float Ratio)
 		HUDWidget->SetHealth(0.0f);
 	}
 
+	// Stop dead, so a fall into the kill plane doesn't keep falling behind the lose screen
+	GetCharacterMovement()->StopMovementImmediately();
+	GetCharacterMovement()->DisableMovement();
+
 	APlayerController* PlayerController = Cast<APlayerController>(GetController());
 	if (PlayerController)
 	{
@@ -920,13 +924,10 @@ void ABasePlayer::EndInteract()
 {
 	GetWorldTimerManager().ClearTimer(InteractionCheckTimerHandle);
 
+	// Letting go of the key with nothing in view is normal, so there is nothing to report
 	if (IsValid(TargetInteractable.GetObject()))
 	{
 		TargetInteractable->EndInteract();
-	}
-	else
-	{
-		UE_LOG(LogTemp, Warning, TEXT("BasePlayer: EndInteract called but TargetInteractable was invalid."));
 	}
 }
 

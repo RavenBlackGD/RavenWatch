@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
+#include "GameplayTagContainer.h"
 #include "RavenGameMode.generated.h"
 
 class UWBP_EndResults;
@@ -12,6 +13,12 @@ class UAudioComponent;
 class ASurvivor;
 class ABaseEnemy;
 class AShelter;
+class ULevelGenPreset;
+class AMissionMarker;
+class AProcLevelGenerator;
+class AChainGate;
+class AExitZone;
+class UMissionDefinition;
 
 // What has to be done before the level is won
 UENUM(BlueprintType)
@@ -24,10 +31,19 @@ enum class EMissionEndRule : uint8
     RescueSurvivors     UMETA(DisplayName = "Rescue Survivors"),
 
     // Every survivor rescued and every enemy and spawner dead
-    RescueAndClear      UMETA(DisplayName = "Rescue Survivors And Clear Enemies"),
+    RescueAndClear      UMETA(DisplayName = "Rescue and Clear"),
 
     // Survive every wave in DefendWaves while the shelter is built. Lost if the shelter is destroyed.
-    DefendShelter       UMETA(DisplayName = "Establish Shelter")
+    DefendShelter       UMETA(DisplayName = "Establish Shelter"),
+
+    // Reach an exit zone alive. The mission's spawn rules place the zone.
+    ReachExit           UMETA(DisplayName = "Reach the Exit"),
+
+    // Stay alive until HoldoutSeconds runs out. DefendWaves, if any, come at the player.
+    Survive             UMETA(DisplayName = "Timed Holdout"),
+
+    // The player starts with survivors following them. Lead at least MinSurvivorsSaved into an exit zone. Lost if too many die.
+    EscortSurvivors     UMETA(DisplayName = "Escort Survivors")
 };
 
 // One wave of the Establish Shelter mission
@@ -123,6 +139,9 @@ public:
     // Counts one survivor and listens for it escaping or dying
     void RegisterSurvivor(ASurvivor* Survivor);
 
+    // Listens for the player reaching this exit zone. Only Reach the Exit missions use it.
+    void RegisterExitZone(AExitZone* Zone);
+
     // True when enemies on this mission go after survivors
     bool DoEnemiesHuntSurvivors() const { return bEnemiesHuntSurvivors; }
 
@@ -130,9 +149,31 @@ public:
     void GetLivingSurvivors(TArray<ASurvivor*>& OutSurvivors) const;
 
     // Counts the level's enemies, spawners, survivors and player, then starts the objective.
-    // Runs from BeginPlay, or from the level generator once a generated level is ready.
+// Runs from BeginPlay, or from the level generator once a generated level is ready.
     UFUNCTION(BlueprintCallable, Category = Objective)
     void StartMission();
+
+    // Level settings to use when no mission picked a preset. Can be empty.
+    UFUNCTION(BlueprintPure, Category = Level)
+    ULevelGenPreset* GetDefaultLevelPreset() const { return DefaultLevelPreset; }
+
+    // True after a chained mission is won, until the player reaches the next area
+    UFUNCTION(BlueprintPure, Category = Chain)
+    bool IsWaitingForNextArea() const { return bAwaitingNextArea; }
+
+    // True when no mission can be chained after one played by these rules
+    bool EndsChain() const { return bEndsChain; }
+
+    // What wins a mission played by these rules
+    EMissionEndRule GetEndRule() const { return EndRule; }
+
+    // Where the HUD's waypoint should point: the next area's start while the player heads there, or the nearest exit zone on a Reach the Exit mission. False when there is no waypoint to show.
+    UFUNCTION(BlueprintPure, Category = Objective)
+    bool GetWaypoint(FVector& OutLocation) const;
+
+    // Seconds left to hold out on a Timed Holdout mission. 0 on any other mission.
+    UFUNCTION(BlueprintPure, Category = Holdout)
+    int32 GetHoldoutSecondsLeft() const;
 
 protected:
 
@@ -145,6 +186,9 @@ protected:
     // Player health hit zero. Shows the lose page.
     UFUNCTION()
     void HandlePlayerDeath(float Ratio);
+
+    // Listens for the player's death. Runs from BeginPlay so a death before the mission starts still loses.
+    void BindPlayerDeath();
 
     // Same results widget the win pickup uses
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Objective)
@@ -186,9 +230,39 @@ protected:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Objective|Text")
     FText ObjectiveShelterStatusFormat;
 
+
+    // Flashed on the HUD when a mission with another chained after it is won. {Mission} is the next mission's name.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Objective|Text")
+    FText NextAreaAlertFormat;
+
+    // Objective line while heading to the next area. {Mission} is the next mission's name.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Objective|Text")
+    FText ObjectiveNextAreaFormat;
+
+    // Reach the Exit objective line
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Objective|Text")
+    FText ObjectiveExitFormat;
+
+    // Escort Survivors objective line. {Saved} and {Total} are survivor counts.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Objective|Text")
+    FText ObjectiveEscortFormat;
+
+    // Timed Holdout objective line. {Time} is the time left as m:ss.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Objective|Text")
+    FText ObjectiveHoldoutFormat;
+
+    // The player reached the next area's start. Starts the next mission.
+    UFUNCTION()
+    void HandleEnteredNextArea();
+
     // What wins this level. Make a child Blueprint per mission type and pick it in World Settings.
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Objective)
     EMissionEndRule EndRule;
+
+    // On: a mission with these rules is always the last of a chain. Anything chained after it is left off the map.
+    // For rules that need the area's own exit, which turns into the street to the next area when something follows.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Chain)
+    bool bEndsChain;
 
     // Fewest survivors that must escape. Fewer than this when all are finished loses the level.
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Objective, meta = (ClampMin = "0"))
@@ -197,6 +271,36 @@ protected:
     // Enemies shoot any survivor they can see, trapped or running, and survivors can be hurt from the start
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Objective)
     bool bEnemiesHuntSurvivors;
+
+    // Reach the Exit, and Escort Survivors while someone is following: show a HUD waypoint on the nearest exit zone
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Objective, meta = (EditCondition = "EndRule == EMissionEndRule::ReachExit || EndRule == EMissionEndRule::EscortSurvivors", EditConditionHides))
+    bool bShowExitWaypoint;
+
+    // Escort Survivors: the survivor Blueprint the player starts with
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Escort, meta = (EditCondition = "EndRule == EMissionEndRule::EscortSurvivors", EditConditionHides))
+    TSubclassOf<ASurvivor> EscortSurvivorClass;
+
+    // Escort Survivors: how many start with the player. Keep it above Min Survivors Saved so a few can be lost.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Escort, meta = (EditCondition = "EndRule == EMissionEndRule::EscortSurvivors", EditConditionHides, ClampMin = "0"))
+    int32 EscortSurvivorCount;
+
+    // Escort Survivors: they appear at a random reachable point this far from the player
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Escort, meta = (EditCondition = "EndRule == EMissionEndRule::EscortSurvivors", EditConditionHides, ClampMin = "0.0"))
+    float EscortSpawnRadius;
+
+    // The player stepped into an exit zone
+    UFUNCTION()
+    void HandleExitReached(AExitZone* Zone);
+
+    // Exit zones the current mission listens to
+    TArray<TWeakObjectPtr<AExitZone>> ExitZones;
+
+    // True once the player reached an exit zone on a Reach the Exit mission
+    bool bReachedExit;
+
+    // Timed Holdout: seconds the player has to stay alive
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Holdout, meta = (EditCondition = "EndRule == EMissionEndRule::Survive", EditConditionHides, ClampMin = "1.0"))
+    float HoldoutSeconds;
 
     // Survivors found at start plus any registered later
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = Objective)
@@ -248,13 +352,23 @@ protected:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Defend)
     TArray<FDefendWave> DefendWaves;
 
-    // Actor Tag on the level markers where wave enemies appear
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Defend)
-    FName EnemySpawnTag;
+    // Markers where wave enemies appear, like Marker.EnemySpawn
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Defend, meta = (Categories = "Marker"))
+    FGameplayTag EnemySpawnTag;
 
     // Enemies appear at a random reachable point this far from a marker, so a wave doesn't stack up
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Defend, meta = (ClampMin = "0.0"))
     float SpawnScatterRadius;
+
+    // Wave enemies only use spawn markers at least this far from the player, so nothing appears on top of them.
+    // If every marker is closer, the farthest one is used.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Defend, meta = (ClampMin = "0.0"))
+    float MinSpawnDistanceFromPlayer;
+
+    // Wave enemies prefer markers nearer this mission's start than the player is, so they come from behind.
+    // Falls back to any marker when none are behind.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Defend)
+    bool bSpawnWavesBehindPlayer;
 
     // The shelter was destroyed. Shows the lose screen.
     UFUNCTION()
@@ -276,6 +390,10 @@ protected:
     // Music that plays for the whole level. Leave empty to play none.
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Audio)
     USoundBase* LevelMusic;
+
+    // Level settings to use when no mission picked a preset, like the shelter hub for the shelter game mode
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Level)
+    TObjectPtr<ULevelGenPreset> DefaultLevelPreset;
 
 private:
 
@@ -323,9 +441,9 @@ private:
     UPROPERTY()
     AShelter* Shelter;
 
-    // Actors tagged EnemySpawnTag
+    // Markers with EnemySpawnTag
     UPROPERTY()
-    TArray<AActor*> SpawnPoints;
+    TArray<AMissionMarker*> SpawnPoints;
 
     // Wave being fought or waited on. -1 before the first.
     int32 CurrentWaveIndex;
@@ -368,4 +486,77 @@ private:
 
     // Builds stages and queues the next wave once every enemy of this one is dead
     void CheckWaveCleared();
+
+    // Finds this area's wave spawn markers. False when there are none or no waves are set.
+    bool FindWaveSpawnPoints();
+
+    // Stops the waves and anything still waiting to spawn
+    void StopWaves();
+
+    // Starts DefendWaves without a shelter, if the game mode has any. Wave enemies go after the player.
+    void StartWaves();
+
+    // Starts the holdout clock and the waves, if the game mode has any
+    void StartHoldout();
+
+    // True while a freed survivor is following the player
+    bool IsAnyoneFollowing() const;
+
+    // Spawns the Escort survivors around the player, already following
+    void SpawnEscortSurvivors();
+
+    // The holdout clock ran out with the player alive
+    void HandleHoldoutFinished();
+
+    // Ends the holdout
+    FTimerHandle HoldoutTimerHandle;
+
+    // Refreshes the holdout time on the HUD once a second
+    FTimerHandle HoldoutTickHandle;
+
+    // True once the holdout clock ran out
+    bool bHoldoutDone;
+
+
+    // Finds the mission after the current one, its rules and the gate into its area, when the generator built one
+    void SetUpChain();
+
+    // Opens the way to the next mission instead of winning. False when no chain is waiting.
+    bool HandOffToNextMission();
+
+    // Takes the rules from another game mode's defaults
+    void CopyRulesFrom(const ARavenGameMode* Rules);
+
+    // Checks the counts and starts the End Rule. Used by every mission of a chain.
+    void BeginObjective();
+
+    // True if the actor is in the area the current mission plays in. Always true without a chain.
+    bool IsInCurrentArea(const AActor* Actor) const;
+
+    UPROPERTY()
+    TObjectPtr<AProcLevelGenerator> Generator;
+
+    UPROPERTY()
+    TObjectPtr<AChainGate> ChainGate;
+
+    // The mission that follows this one
+    UPROPERTY()
+    TObjectPtr<UMissionDefinition> NextMission;
+
+    // The next mission's game mode. Its defaults become the rules in the next area.
+    UPROPERTY()
+    TSubclassOf<ARavenGameMode> NextRules;
+
+    // A next area is set up and the current mission is still being played
+    bool bChainPending;
+
+    // The current mission is won and the player hasn't reached the next area yet
+    bool bAwaitingNextArea;
+
+    // Copied from the current mission's Show Next Mission Waypoint
+    bool bShowNextAreaWaypoint;
+
+    // The area the current mission plays in. Starts at 0 and goes up by one each time the next mission starts.
+    int32 CurrentArea;
+
 };

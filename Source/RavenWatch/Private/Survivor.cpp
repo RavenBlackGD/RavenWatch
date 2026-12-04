@@ -2,6 +2,10 @@
 
 #include "Survivor.h"
 #include "HealthComponent.h"
+#include "MissionMarker.h"
+#include "ProcLevelGenerator.h"
+#include "ChainGate.h"
+#include "ExitZone.h"
 #include "AIController.h"
 #include "Animation/AnimSequenceBase.h"
 #include "Animation/AnimInstance.h"
@@ -26,12 +30,16 @@ ASurvivor::ASurvivor()
     bInvulnerable = true;
     TeamId = 0;
     bHuntedByEnemies = false;
+    bFollowsPlayer = false;
+    FollowDistance = 300.0f;
+    FollowCheckInterval = 0.1f;
+    FollowStillSpeed = 20.0f;
+    FollowIdleAnim = nullptr;
     ThreatenedHoldTime = 1.0f;
     LastThreatenedTime = -1000.0f;
     RunSpeed = 450.0f;
     EscapePoint = nullptr;
     EscapeRadius = 150.0f;
-    EscapePointTag = TEXT("SurvivorExit");
     TrappedAnim = nullptr;
     StandUpAnim = nullptr;
     DeathAnim = nullptr;
@@ -216,7 +224,7 @@ void ASurvivor::StartFleeing()
         return;
     }
 
-    State = ESurvivorState::Fleeing;
+    State = bFollowsPlayer ? ESurvivorState::Following : ESurvivorState::Fleeing;
 
     // Hand the body back to the Anim Blueprint so the run blend space plays
     GetMesh()->SetAnimationMode(EAnimationMode::AnimationBlueprint);
@@ -226,7 +234,7 @@ void ASurvivor::StartFleeing()
     if (FleeRunAnim)
     {
         const float RunRate = FleeRunClipSpeed > 0.0f ? RunSpeed / FleeRunClipSpeed : 1.0f;
-        PlayFullBody(FleeRunAnim, RunBlendTime, RunBlendTime, 0.0f, true, false, RunRate);
+        FleeRunMontage = PlayFullBody(FleeRunAnim, RunBlendTime, RunBlendTime, 0.0f, true, false, RunRate);
     }
 
     // Look left and right while running, switching between the clips.
@@ -244,6 +252,13 @@ void ASurvivor::StartFleeing()
     {
         UE_LOG(LogTemp, Warning, TEXT("Survivor: %s has no AI controller. Counted as escaped so the mission can finish."), *GetName());
         Escape();
+        return;
+    }
+
+    // Escort missions: stay with the player until they lead us into an exit zone
+    if (State == ESurvivorState::Following)
+    {
+        GetWorldTimerManager().SetTimer(FollowTimerHandle, this, &ASurvivor::UpdateFollow, FollowCheckInterval, true, 0.0f);
         return;
     }
 
@@ -270,27 +285,59 @@ FVector ASurvivor::FindEscapeLocation() const
         return EscapePoint->GetActorLocation();
     }
 
-    // The nearest exit marked with the tag
-    if (!EscapePointTag.IsNone())
+    // The nearest exit marker with the tag. On a chained map, one in the survivor's own area comes first.
+    // An area with no exit of its own sends them back out through the gate they came in by, which is already open.
+    if (EscapePointTag.IsValid())
     {
-        TArray<AActor*> Exits;
-        UGameplayStatics::GetAllActorsWithTag(this, EscapePointTag, Exits);
+        TArray<AMissionMarker*> Exits;
+        AMissionMarker::FindMarkers(this, EscapePointTag, Exits);
 
-        const AActor* Nearest = nullptr;
-        float NearestDistSq = TNumericLimits<float>::Max();
+        const AProcLevelGenerator* Generator = Cast<AProcLevelGenerator>(UGameplayStatics::GetActorOfClass(this, AProcLevelGenerator::StaticClass()));
+        const bool bUseAreas = Generator && Generator->GetAreaCount() > 1;
+        const int32 MyArea = bUseAreas ? Generator->GetAreaAt(GetActorLocation()) : INDEX_NONE;
+
+        // Lower is better: 0 own area, 1 an earlier area, 2 anywhere else
+        auto Rank = [&](const AActor* Exit)
+            {
+                if (!bUseAreas)
+                {
+                    return 0;
+                }
+                const int32 ExitArea = Generator->GetAreaAt(Exit->GetActorLocation());
+                if (ExitArea == MyArea)
+                {
+                    return 0;
+                }
+                return (ExitArea != INDEX_NONE && ExitArea < MyArea) ? 1 : 2;
+            };
+
+        const AActor* Chosen = nullptr;
+        int32 ChosenRank = MAX_int32;
+        float ChosenDistSq = TNumericLimits<float>::Max();
         for (const AActor* Exit : Exits)
         {
+            const int32 ExitRank = Rank(Exit);
             const float DistSq = FVector::DistSquared(Exit->GetActorLocation(), GetActorLocation());
-            if (DistSq < NearestDistSq)
+            if (ExitRank < ChosenRank || (ExitRank == ChosenRank && DistSq < ChosenDistSq))
             {
-                NearestDistSq = DistSq;
-                Nearest = Exit;
+                ChosenRank = ExitRank;
+                ChosenDistSq = DistSq;
+                Chosen = Exit;
             }
         }
 
-        if (Nearest)
+        // No exit in their own area. The gate into it is the nearest way out, and it's open by now.
+        if (bUseAreas && ChosenRank > 0)
         {
-            return Nearest->GetActorLocation();
+            if (const AChainGate* Gate = Generator->GetGateInto(MyArea))
+            {
+                return Gate->GetActorLocation();
+            }
+        }
+
+        if (Chosen)
+        {
+            return Chosen->GetActorLocation();
         }
     }
 
@@ -302,6 +349,120 @@ FVector ASurvivor::FindEscapeLocation() const
 
     UE_LOG(LogTemp, Warning, TEXT("Survivor: %s found no Escape Point and no Player Start."), *GetName());
     return GetActorLocation();
+}
+
+void ASurvivor::JoinPlayer()
+{
+    if (State != ESurvivorState::Trapped)
+    {
+        return;
+    }
+
+    State = ESurvivorState::StandingUp;
+    bFollowsPlayer = true;
+
+    // Nothing to rescue, so no prompt and no trapped pose
+    GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Visibility, ECR_Ignore);
+    if (UAnimInstance* AnimInstance = GetMesh()->GetAnimInstance())
+    {
+        AnimInstance->StopAllMontages(0.0f);
+    }
+
+    StartFleeing();
+}
+
+void ASurvivor::UpdateFollow()
+{
+    if (State != ESurvivorState::Following)
+    {
+        GetWorldTimerManager().ClearTimer(FollowTimerHandle);
+        return;
+    }
+
+    UpdateRunAnim();
+
+    APawn* Player = UGameplayStatics::GetPlayerPawn(this, 0);
+    AExitZone* PlayerZone = nullptr;
+    for (TActorIterator<AExitZone> It(GetWorld()); It; ++It)
+    {
+        if (It->IsActorInside(this))
+        {
+            GetWorldTimerManager().ClearTimer(FollowTimerHandle);
+            Escape();
+            return;
+        }
+        if (PlayerZone == nullptr && It->IsActorInside(Player))
+        {
+            PlayerZone = *It;
+        }
+    }
+
+    AAIController* AI = Cast<AAIController>(GetController());
+    if (Player == nullptr || AI == nullptr)
+    {
+        return;
+    }
+
+    // The player is in an exit zone. Walk into the middle of it, or they would stop just outside.
+    if (PlayerZone)
+    {
+        if (ExitTarget != PlayerZone)
+        {
+            ExitTarget = PlayerZone;
+            AI->MoveToLocation(PlayerZone->GetActorLocation(), EscapeRadius, true, true, true);
+        }
+        return;
+    }
+
+    // The player walked back out before we got there
+    if (ExitTarget.IsValid())
+    {
+        ExitTarget = nullptr;
+        AI->StopMovement();
+    }
+
+    // A move to the player keeps tracking them, so only start one when standing still and left behind
+    const bool bTooFar = FVector::DistSquared(Player->GetActorLocation(), GetActorLocation()) > FMath::Square(FollowDistance);
+    if (bTooFar && AI->GetMoveStatus() == EPathFollowingStatus::Idle)
+    {
+        AI->MoveToActor(Player, FollowDistance, true, true, false);
+    }
+}
+
+void ASurvivor::UpdateRunAnim()
+{
+    UAnimInstance* AnimInstance = GetMesh()->GetAnimInstance();
+    if (AnimInstance == nullptr)
+    {
+        return;
+    }
+
+    // Both loop on the full body slot, so starting one blends out the other
+    const bool bMoving = GetVelocity().Size2D() > FollowStillSpeed;
+    if (bMoving)
+    {
+        const bool bRunPlaying = FleeRunMontage && AnimInstance->Montage_IsPlaying(FleeRunMontage);
+        if (FleeRunAnim && !bRunPlaying)
+        {
+            const float RunRate = FleeRunClipSpeed > 0.0f ? RunSpeed / FleeRunClipSpeed : 1.0f;
+            FleeRunMontage = PlayFullBody(FleeRunAnim, RunBlendTime, RunBlendTime, 0.0f, true, false, RunRate);
+        }
+        else if (FleeRunAnim == nullptr && FollowIdleMontage && AnimInstance->Montage_IsPlaying(FollowIdleMontage))
+        {
+            AnimInstance->Montage_Stop(RunBlendTime, FollowIdleMontage);
+        }
+        return;
+    }
+
+    const bool bIdlePlaying = FollowIdleMontage && AnimInstance->Montage_IsPlaying(FollowIdleMontage);
+    if (FollowIdleAnim && !bIdlePlaying)
+    {
+        FollowIdleMontage = PlayFullBody(FollowIdleAnim, RunBlendTime, RunBlendTime, 0.0f, true, false);
+    }
+    else if (FollowIdleAnim == nullptr && FleeRunMontage && AnimInstance->Montage_IsPlaying(FleeRunMontage))
+    {
+        AnimInstance->Montage_Stop(RunBlendTime, FleeRunMontage);
+    }
 }
 
 void ASurvivor::HandleMoveCompleted(FAIRequestID RequestID, EPathFollowingResult::Type Result)
@@ -347,6 +508,7 @@ void ASurvivor::HandleDeath(float Ratio)
 
     GetWorldTimerManager().ClearTimer(StandUpTimerHandle);
     GetWorldTimerManager().ClearTimer(FleeSwitchTimerHandle);
+    GetWorldTimerManager().ClearTimer(FollowTimerHandle);
 
     if (AAIController* AI = Cast<AAIController>(GetController()))
     {
