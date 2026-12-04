@@ -190,6 +190,11 @@ void ABaseSpawner::EndPlay(const EEndPlayReason::Type EndPlayReason)
     Super::EndPlay(EndPlayReason);
 }
 
+void ABaseSpawner::StopSpawning()
+{
+    GetWorldTimerManager().ClearTimer(SpawnTimer);
+}
+
 // Spawns one enemy near the spawner
 void ABaseSpawner::SpawnEnemy()
 {

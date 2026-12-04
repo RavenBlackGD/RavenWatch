@@ -7,6 +7,7 @@
 #include "MissionMarker.h"
 #include "CodeGameInstance.h"
 #include "MissionDefinition.h"
+#include "ChainGate.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/LevelStreamingDynamic.h"
@@ -55,10 +56,10 @@ namespace
         }
     }
 
-    // Steps along the streets from the start. Filler and border cells aren't on the streets, so they count straight grid steps.
-    int32 CellsFromStart(const FIntPoint& Key, int32 DistanceFromStart)
+    // Steps along the streets from the area's start. Filler and border cells aren't on the streets, so they count straight grid steps from it.
+    int32 CellsFromStart(const FIntPoint& Key, int32 DistanceFromStart, const FIntPoint& AreaStart)
     {
-        return DistanceFromStart != INDEX_NONE ? DistanceFromStart : FMath::Abs(Key.X) + FMath::Abs(Key.Y);
+        return DistanceFromStart != INDEX_NONE ? DistanceFromStart : FMath::Abs(Key.X - AreaStart.X) + FMath::Abs(Key.Y - AreaStart.Y);
     }
 }
 
@@ -68,7 +69,7 @@ AProcLevelGenerator::AProcLevelGenerator()
 
     RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 
-    // Settings defaults live in FLevelGenSettings
+    // Map settings defaults live in FMapGenSettings, area settings in FLevelGenSettings
     NavWaitStart = 0.0f;
     UsedSeed = 0;
     bLevelReady = false;
@@ -84,13 +85,15 @@ void AProcLevelGenerator::BeginPlay()
 
 void AProcLevelGenerator::Generate()
 {
-    // The mission picked in the selector wins, then the game mode's preset, then this actor's own Settings
-    Active = Settings;
-    FString SettingsSource = TEXT("the generator's own Settings");
+    if (Map.Catalog == nullptr || Map.Catalog->Chunks.Num() == 0)
+    {
+        UE_LOG(LogTemp, Error, TEXT("ProcLevelGenerator: No chunk catalog set. Nothing will load."));
+        return;
+    }
 
     const ARavenGameMode* GameMode = GetWorld()->GetAuthGameMode<ARavenGameMode>();
-    const UCodeGameInstance* GameInstance = GetGameInstance<UCodeGameInstance>();
-    const UMissionDefinition* Mission = GameInstance ? GameInstance->GetCurrentMission() : nullptr;
+    UCodeGameInstance* GameInstance = GetGameInstance<UCodeGameInstance>();
+    UMissionDefinition* Mission = GameInstance ? GameInstance->GetCurrentMission() : nullptr;
 
     // Only use the mission if this level is running its game mode, so a leftover mission never builds the wrong map
     if (Mission != nullptr && (GameMode == nullptr || Mission->GameMode.Get() != GameMode->GetClass()))
@@ -99,52 +102,116 @@ void AProcLevelGenerator::Generate()
         Mission = nullptr;
     }
 
+    // The mission picked in the selector wins, then the game mode's preset
+    const ULevelGenPreset* Preset = nullptr;
+    FString SettingsSource;
     if (Mission != nullptr && Mission->LevelPreset != nullptr)
     {
-        Active = Mission->LevelPreset->Settings;
-        SettingsSource = FString::Printf(TEXT("preset %s from mission %s"), *Mission->LevelPreset->GetName(), *Mission->GetName());
+        Preset = Mission->LevelPreset;
+        SettingsSource = FString::Printf(TEXT("preset %s from mission %s"), *Preset->GetName(), *Mission->GetName());
     }
     else if (GameMode != nullptr && GameMode->GetDefaultLevelPreset() != nullptr)
     {
-        const ULevelGenPreset* Preset = GameMode->GetDefaultLevelPreset();
-        Active = Preset->Settings;
+        Preset = GameMode->GetDefaultLevelPreset();
         SettingsSource = FString::Printf(TEXT("preset %s on game mode %s"), *Preset->GetName(), *GameMode->GetClass()->GetName());
+    }
+    if (Preset == nullptr)
+    {
+        UE_LOG(LogTemp, Error, TEXT("ProcLevelGenerator: Neither the mission nor the game mode sets a Level Preset. Nothing will load."));
+        return;
     }
 
     // A mission's fixed seed always builds the same level for that mission
+    int32 Seed = 0;
     if (Mission != nullptr && Mission->FixedSeed != 0)
     {
-        Active.Seed = Mission->FixedSeed;
-        SettingsSource += FString::Printf(TEXT(", fixed seed %d"), Mission->FixedSeed);
+        Seed = Mission->FixedSeed;
+        SettingsSource += FString::Printf(TEXT(", fixed seed %d"), Seed);
+    }
+
+    // Replay builds the same map again
+    const int32 ReplaySeed = GameInstance ? GameInstance->TakeReplaySeed() : 0;
+    if (ReplaySeed != 0)
+    {
+        Seed = ReplaySeed;
+        SettingsSource += FString::Printf(TEXT(", replaying seed %d"), ReplaySeed);
     }
     UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: Using %s."), *SettingsSource);
 
-    if (Active.Catalog == nullptr || Active.Catalog->Chunks.Num() == 0)
+    // Area 0 is this mission. Each chained mission grows another area onto the map from its own preset.
+    Areas.Reset();
+    FGeneratedArea& FirstArea = Areas.AddDefaulted_GetRef();
+    FirstArea.Mission = Mission;
+    FirstArea.Settings = Preset->Settings;
+
+    for (UMissionDefinition* Next = Mission ? Mission->GetChainedMission() : nullptr; Next != nullptr; Next = Next->GetChainedMission())
     {
-        UE_LOG(LogTemp, Error, TEXT("ProcLevelGenerator: No chunk catalog set. Nothing will load."));
-        return;
+        // Some rules need their area's own exit, so nothing can follow them
+        const UMissionDefinition* Previous = Areas.Last().Mission;
+        const TSubclassOf<ARavenGameMode> PreviousRules = Previous ? Previous->GameMode.LoadSynchronous() : nullptr;
+        if (PreviousRules && PreviousRules->GetDefaultObject<ARavenGameMode>()->EndsChain())
+        {
+            UE_LOG(LogTemp, Warning, TEXT("ProcLevelGenerator: %s must be the last mission of a chain. %s and anything after it are left off the map."), *Previous->GetName(), *Next->GetName());
+            break;
+        }
+
+        // A chain that leads back to a mission already on the map would never end
+        if (Areas.ContainsByPredicate([Next](const FGeneratedArea& Area) { return Area.Mission == Next; }))
+        {
+            UE_LOG(LogTemp, Warning, TEXT("ProcLevelGenerator: The chain leads back to %s, which is already on the map. Stopping the chain there."), *Next->GetName());
+            break;
+        }
+        if (Next->LevelPreset == nullptr)
+        {
+            UE_LOG(LogTemp, Warning, TEXT("ProcLevelGenerator: Chained mission %s has no Level Preset. Stopping the chain there."), *Next->GetName());
+            break;
+        }
+
+        FGeneratedArea& Area = Areas.AddDefaulted_GetRef();
+        Area.Mission = Next;
+        Area.Settings = Next->LevelPreset->Settings;
+        UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: Chaining mission %s, preset %s, as area %d."), *Next->GetName(), *Next->LevelPreset->GetName(), Areas.Num());
     }
 
-    if (!FilterChunks())
+    for (FGeneratedArea& Area : Areas)
     {
-        return;
+        if (!FilterChunks(Area.Settings, Area.UsableChunks))
+        {
+            return;
+        }
     }
 
-
-    UsedSeed = Active.Seed != 0 ? Active.Seed : FMath::RandRange(1, MAX_int32 - 1);
+    UsedSeed = Seed != 0 ? Seed : FMath::RandRange(1, MAX_int32 - 1);
     FRandomStream Stream(UsedSeed);
+
+    if (GameInstance)
+    {
+        GameInstance->SetLastLevelSeed(UsedSeed);
+    }
+
+    // A layout is kept only if every cell gets a chunk and the chunks have enough markers for every area's spawn rules
+    auto AllSpawnRulesFit = [this](const TArray<FPlacement>& Placements)
+        {
+            for (int32 Area = 0; Area < Areas.Num(); ++Area)
+            {
+                if (!SpawnRulesFit(Placements, Area))
+                {
+                    return false;
+                }
+            }
+            return true;
+        };
 
     TArray<FPlacement> Placements;
     bool bBuilt = false;
-    for (int32 Attempt = 0; Attempt < Active.MaxAttempts && !bBuilt; ++Attempt)
+    for (int32 Attempt = 0; Attempt < Map.MaxAttempts && !bBuilt; ++Attempt)
     {
-        // A layout is kept only if every cell gets a chunk and the chunks have enough markers for the spawn rules
-        bBuilt = BuildLayout(Stream) && PickChunks(Stream, Placements) && SpawnRulesFit(Placements);
+        bBuilt = BuildLayout(Stream) && PickChunks(Stream, Placements) && AllSpawnRulesFit(Placements);
     }
 
     if (!bBuilt)
     {
-        UE_LOG(LogTemp, Error, TEXT("ProcLevelGenerator: Seed %d gave no usable layout in %d tries. Either the catalog can't fill it, or the spawn rules need more markers than the chunks have. If chunk markers changed, press Refresh Marker Counts on the catalog."), UsedSeed, Active.MaxAttempts);
+        UE_LOG(LogTemp, Error, TEXT("ProcLevelGenerator: Seed %d gave no usable layout in %d tries. Either the catalog can't fill it, or the spawn rules need more markers than the chunks have. If chunk markers changed, press Refresh Marker Counts on the catalog."), UsedSeed, Map.MaxAttempts);
         return;
     }
 
@@ -198,21 +265,22 @@ void AProcLevelGenerator::Generate()
     FitNavBounds();
 
     FacePlayerAlongStart();
+    PlaceGates();
 
     // Loads now, or one at a time in reveal mode. FinishLoading starts the navmesh wait when the last one is in.
     LoadChunks(Placements);
 }
 
-bool AProcLevelGenerator::FilterChunks()
+bool AProcLevelGenerator::FilterChunks(const FLevelGenSettings& For, TArray<int32>& OutUsable) const
 {
-    UsableChunks.Reset();
+    OutUsable.Reset();
     int32 Starts = 0;
     int32 Exits = 0;
     int32 Streets = 0;
 
-    for (int32 Index = 0; Index < Active.Catalog->Chunks.Num(); ++Index)
+    for (int32 Index = 0; Index < Map.Catalog->Chunks.Num(); ++Index)
     {
-        const FLevelChunk& Chunk = Active.Catalog->Chunks[Index];
+        const FLevelChunk& Chunk = Map.Catalog->Chunks[Index];
 
         // Switched off or missing its map
         if (Chunk.Weight <= 0.0f || Chunk.Level.IsNull())
@@ -221,24 +289,24 @@ bool AProcLevelGenerator::FilterChunks()
         }
 
         // Any theme fits when the mission names none
-        if (!Active.Themes.IsEmpty() && !Chunk.ThemeTags.HasAny(Active.Themes))
+        if (!For.Themes.IsEmpty() && !Chunk.ThemeTags.HasAny(For.Themes))
         {
             continue;
         }
 
         // A chunk with no Mission Tags fits every mission
-        if (!Chunk.MissionTags.IsEmpty() && !Chunk.MissionTags.HasAny(Active.MissionTags))
+        if (!Chunk.MissionTags.IsEmpty() && !Chunk.MissionTags.HasAny(For.MissionTags))
         {
             continue;
         }
 
         // An empty list means every layout
-        if (Chunk.AllowedLayouts.Num() > 0 && !Chunk.AllowedLayouts.Contains(Active.LayoutType))
+        if (Chunk.AllowedLayouts.Num() > 0 && !Chunk.AllowedLayouts.Contains(For.LayoutType))
         {
             continue;
         }
 
-        UsableChunks.Add(Index);
+        OutUsable.Add(Index);
         if (Chunk.Role == EChunkRole::Start)
         {
             ++Starts;
@@ -254,7 +322,7 @@ bool AProcLevelGenerator::FilterChunks()
     }
 
     UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: %d of %d chunks fit this mission (%d start, %d exit, %d street)."),
-        UsableChunks.Num(), Active.Catalog->Chunks.Num(), Starts, Exits, Streets);
+        OutUsable.Num(), Map.Catalog->Chunks.Num(), Starts, Exits, Streets);
 
     if (Starts == 0 || Exits == 0 || Streets == 0)
     {
@@ -263,11 +331,11 @@ bool AProcLevelGenerator::FilterChunks()
     }
 
     // Every objective the mission needs must have a chunk that provides it
-    for (const FGameplayTag& Objective : Active.RequiredObjectives)
+    for (const FGameplayTag& Objective : For.RequiredObjectives)
     {
-        const bool bProvided = UsableChunks.ContainsByPredicate([&](int32 Index)
+        const bool bProvided = OutUsable.ContainsByPredicate([&](int32 Index)
             {
-                const FLevelChunk& Chunk = Active.Catalog->Chunks[Index];
+                const FLevelChunk& Chunk = Map.Catalog->Chunks[Index];
                 return Chunk.Role == EChunkRole::Objective && Chunk.ObjectiveTags.HasTag(Objective);
             });
         if (!bProvided)
@@ -281,23 +349,63 @@ bool AProcLevelGenerator::FilterChunks()
 
 bool AProcLevelGenerator::BuildLayout(FRandomStream& Stream)
 {
+    // Area 0, from the first mission's settings
+    if (!BuildStreets(Stream, Areas[0].Settings))
+    {
+        return false;
+    }
+    Areas[0].Centre = PlazaCentre;
+
+    // Each chained area is built on its own from its mission's settings, then joined onto the exit of the area before it
+    for (int32 Area = 1; Area < Areas.Num(); ++Area)
+    {
+        TMap<FIntPoint, FCell> Joined = MoveTemp(Cells);
+        const bool bBuilt = BuildStreets(Stream, Areas[Area].Settings);
+
+        TMap<FIntPoint, FCell> Built = MoveTemp(Cells);
+        Cells = MoveTemp(Joined);
+        if (!bBuilt || !JoinArea(Stream, Area, Built, PlazaCentre))
+        {
+            return false;
+        }
+    }
+
+    if (Map.bAddFillerAndBorder)
+    {
+        AddFillerAndBorder();
+    }
+
+    // Last, so Interior and Edge rules can see the border. Each area gets its own mission's objectives.
+    ObjectiveCells.Reset();
+    for (int32 Area = 0; Area < Areas.Num(); ++Area)
+    {
+        if (!AssignObjectives(Stream, Area))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool AProcLevelGenerator::BuildStreets(FRandomStream& Stream, const FLevelGenSettings& For)
+{
     Cells.Reset();
     PlazaCentre.Reset();
 
     bool bBuilt = false;
-    switch (Active.LayoutType)
+    switch (For.LayoutType)
     {
     case ELevelLayoutType::Grid:
-        bBuilt = BuildGrid(Stream);
+        bBuilt = BuildGrid(Stream, For);
         break;
 
     case ELevelLayoutType::Plaza:
-        bBuilt = BuildPlaza(Stream);
+        bBuilt = BuildPlaza(Stream, For);
         break;
 
     case ELevelLayoutType::Linear:
     default:
-        bBuilt = BuildLinear(Stream);
+        bBuilt = BuildLinear(Stream, For);
         break;
     }
 
@@ -306,26 +414,112 @@ bool AProcLevelGenerator::BuildLayout(FRandomStream& Stream)
         return false;
     }
 
-    AddLoops(Stream);
+    AddLoops(Stream, For);
     MeasureDistances();
-
-    if (Active.bAddFillerAndBorder)
-    {
-        AddFillerAndBorder();
-    }
-
-    // Last, so Interior and Edge rules can see the border
-    return AssignObjectives(Stream);
+    return true;
 }
 
-bool AProcLevelGenerator::BuildLinear(FRandomStream& Stream)
+bool AProcLevelGenerator::JoinArea(FRandomStream& Stream, int32 Area, const TMap<FIntPoint, FCell>& Built, const TOptional<FIntPoint>& BuiltCentre)
+{
+    // The exit of the area before, where this one joins on
+    FIntPoint ExitCell = FIntPoint::ZeroValue;
+    bool bFoundExit = false;
+    for (const TPair<FIntPoint, FCell>& Pair : Cells)
+    {
+        if (Pair.Value.Role == EChunkRole::Exit && Pair.Value.Area == Area - 1)
+        {
+            ExitCell = Pair.Key;
+            bFoundExit = true;
+            break;
+        }
+    }
+    if (!bFoundExit)
+    {
+        return false;
+    }
+
+    // Every side of the exit with every turn of the new area, tried in an order set by the seed. X is the side, Y the turns.
+    TArray<FIntPoint> Tries;
+    for (int32 Side = 0; Side < 4; ++Side)
+    {
+        for (int32 Turns = 0; Turns < 4; ++Turns)
+        {
+            Tries.Add(FIntPoint(Side, Turns));
+        }
+    }
+    for (int32 Index = Tries.Num() - 1; Index > 0; --Index)
+    {
+        Tries.Swap(Index, Stream.RandRange(0, Index));
+    }
+
+    // A quarter turn clockwise takes North (+X) to East (+Y), the same way RotateMask turns open sides
+    auto Turn = [](FIntPoint Point, int32 Turns)
+        {
+            for (int32 Step = 0; Step < Turns; ++Step)
+            {
+                Point = FIntPoint(-Point.Y, Point.X);
+            }
+            return Point;
+        };
+
+    for (const FIntPoint& Try : Tries)
+    {
+        const FIntPoint Start = ExitCell + Directions[Try.X];
+
+        // Every cell of the new area must land on an empty cell
+        bool bFits = true;
+        for (const TPair<FIntPoint, FCell>& Pair : Built)
+        {
+            if (Cells.Contains(Start + Turn(Pair.Key, Try.Y)))
+            {
+                bFits = false;
+                break;
+            }
+        }
+        if (!bFits)
+        {
+            continue;
+        }
+
+        for (const TPair<FIntPoint, FCell>& Pair : Built)
+        {
+            FCell Moved = Pair.Value;
+            Moved.OpenMask = RotateMask(Moved.OpenMask, Try.Y);
+            Moved.Area = static_cast<uint8>(Area);
+            Cells.Add(Start + Turn(Pair.Key, Try.Y), Moved);
+        }
+
+        // The old exit and the new start become one street running from one area into the other
+        Connect(ExitCell, Start);
+        Cells.FindChecked(ExitCell).Role = EChunkRole::Normal;
+        Cells.FindChecked(Start).Role = EChunkRole::Normal;
+
+        FGeneratedArea& Joined = Areas[Area];
+        Joined.StartCell = Start;
+        Joined.JoinCell = ExitCell;
+        Joined.Centre.Reset();
+        if (BuiltCentre.IsSet())
+        {
+            Joined.Centre = Start + Turn(BuiltCentre.GetValue(), Try.Y);
+        }
+
+        UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: Area %d (%d cells) joined at (%d, %d) off area %d's exit (%d, %d), turned %d times."),
+            Area + 1, Built.Num(), Start.X, Start.Y, Area, ExitCell.X, ExitCell.Y, Try.Y);
+        return true;
+    }
+
+    UE_LOG(LogTemp, Warning, TEXT("ProcLevelGenerator: Area %d doesn't fit anywhere next to area %d's exit. Trying another layout."), Area + 1, Area);
+    return false;
+}
+
+bool AProcLevelGenerator::BuildLinear(FRandomStream& Stream, const FLevelGenSettings& For)
 {
     const FIntPoint StartCell(0, 0);
     Cells.Add(StartCell);
 
     // Main path from start to exit
     TArray<FIntPoint> MainPath;
-    if (!GrowPath(Stream, StartCell, Active.MainPathLength - 1, MainPath))
+    if (!GrowPath(Stream, StartCell, For.MainPathLength - 1, MainPath))
     {
         return false;
     }
@@ -334,10 +528,10 @@ bool AProcLevelGenerator::BuildLinear(FRandomStream& Stream)
 
     // Side streets off the middle of the main path, never the start or exit, so both stay dead ends
     const int32 LastMiddle = MainPath.Num() - 2;
-    for (int32 Branch = 0; Branch < Active.BranchCount && LastMiddle >= 0; ++Branch)
+    for (int32 Branch = 0; Branch < For.BranchCount && LastMiddle >= 0; ++Branch)
     {
         const FIntPoint Root = MainPath[Stream.RandRange(0, LastMiddle)];
-        const int32 Length = Stream.RandRange(Active.BranchLengthMin, FMath::Max(Active.BranchLengthMin, Active.BranchLengthMax));
+        const int32 Length = Stream.RandRange(For.BranchLengthMin, FMath::Max(For.BranchLengthMin, For.BranchLengthMax));
 
         // A boxed-in branch just stops short
         TArray<FIntPoint> BranchCells;
@@ -347,10 +541,10 @@ bool AProcLevelGenerator::BuildLinear(FRandomStream& Stream)
     return true;
 }
 
-bool AProcLevelGenerator::BuildGrid(FRandomStream& Stream)
+bool AProcLevelGenerator::BuildGrid(FRandomStream& Stream, const FLevelGenSettings& For)
 {
-    const int32 Width = FMath::Max(2, Active.GridWidth);
-    const int32 Height = FMath::Max(2, Active.GridHeight);
+    const int32 Width = FMath::Max(2, For.GridWidth);
+    const int32 Height = FMath::Max(2, For.GridHeight);
     const FIntPoint StartCell(0, 0);
 
     // Some cells are left out as closed blocks, which makes city blocks. The start is never left out.
@@ -360,7 +554,7 @@ bool AProcLevelGenerator::BuildGrid(FRandomStream& Stream)
         for (int32 Y = 0; Y < Height; ++Y)
         {
             const FIntPoint Cell(X, Y);
-            if (Cell == StartCell || Stream.FRand() >= Active.FillChance)
+            if (Cell == StartCell || Stream.FRand() >= For.FillChance)
             {
                 Open.Add(Cell);
             }
@@ -404,7 +598,7 @@ bool AProcLevelGenerator::BuildGrid(FRandomStream& Stream)
     }
 
     // Blocks walled off most of the grid. Try another layout.
-    const int32 MinStreets = FMath::Max(2, FMath::CeilToInt(Width * Height * Active.MinStreetShare));
+    const int32 MinStreets = FMath::Max(2, FMath::CeilToInt(Width * Height * For.MinStreetShare));
     if (Cells.Num() < MinStreets)
     {
         return false;
@@ -438,10 +632,10 @@ bool AProcLevelGenerator::BuildGrid(FRandomStream& Stream)
     return true;
 }
 
-bool AProcLevelGenerator::BuildPlaza(FRandomStream& Stream)
+bool AProcLevelGenerator::BuildPlaza(FRandomStream& Stream, const FLevelGenSettings& For)
 {
-    const int32 LaneMin = FMath::Max(1, Active.LaneLengthMin);
-    const int32 LaneMax = FMath::Max(LaneMin, Active.LaneLengthMax);
+    const int32 LaneMin = FMath::Max(1, For.LaneLengthMin);
+    const int32 LaneMax = FMath::Max(LaneMin, For.LaneLengthMax);
     const FIntPoint StartCell(0, 0);
 
     // Lane cells side streets may grow from. Never the start, the centre or the exit.
@@ -508,10 +702,10 @@ bool AProcLevelGenerator::BuildPlaza(FRandomStream& Stream)
     Cells.FindChecked(Exit).Role = EChunkRole::Exit;
 
     // Side streets off the lanes. A boxed-in one just stops short.
-    for (int32 Branch = 0; Branch < Active.BranchCount && LaneCells.Num() > 0; ++Branch)
+    for (int32 Branch = 0; Branch < For.BranchCount && LaneCells.Num() > 0; ++Branch)
     {
         const FIntPoint Root = LaneCells[Stream.RandRange(0, LaneCells.Num() - 1)];
-        const int32 Length = Stream.RandRange(Active.BranchLengthMin, FMath::Max(Active.BranchLengthMin, Active.BranchLengthMax));
+        const int32 Length = Stream.RandRange(For.BranchLengthMin, FMath::Max(For.BranchLengthMin, For.BranchLengthMax));
         TArray<FIntPoint> BranchCells;
         GrowPath(Stream, Root, Length, BranchCells);
     }
@@ -519,10 +713,10 @@ bool AProcLevelGenerator::BuildPlaza(FRandomStream& Stream)
     return true;
 }
 
-void AProcLevelGenerator::AddLoops(FRandomStream& Stream)
+void AProcLevelGenerator::AddLoops(FRandomStream& Stream, const FLevelGenSettings& For)
 {
     // Join some neighbouring street cells that aren't joined yet, so there are loops
-    if (Active.LoopChance <= 0.0f)
+    if (For.LoopChance <= 0.0f)
     {
         return;
     }
@@ -548,7 +742,7 @@ void AProcLevelGenerator::AddLoops(FRandomStream& Stream)
             {
                 continue;
             }
-            if (Stream.FRand() < Active.LoopChance)
+            if (Stream.FRand() < For.LoopChance)
             {
                 Connect(Cell, Other);
             }
@@ -597,17 +791,43 @@ void AProcLevelGenerator::MeasureDistances()
 
 void AProcLevelGenerator::AddFillerAndBorder()
 {
-    // Only add what the mission has chunks for, so a missing set is skipped instead of failing the level
-    bool bHasFiller = false;
-    bool bHasBorder = false;
-    bool bHasCorner = false;
-    for (const int32 Index : UsableChunks)
+    // Only add what every area has chunks for, so a missing set is skipped instead of failing the level
+    auto HasRole = [this](EChunkRole WantedRole)
+        {
+            for (const FGeneratedArea& Area : Areas)
+            {
+                if (!Area.UsableChunks.ContainsByPredicate([&](int32 Index) { return Map.Catalog->Chunks[Index].Role == WantedRole; }))
+                {
+                    return false;
+                }
+            }
+            return true;
+        };
+    const bool bHasFiller = HasRole(EChunkRole::Filler);
+    const bool bHasBorder = HasRole(EChunkRole::Border);
+    const bool bHasCorner = HasRole(EChunkRole::BorderCorner);
+
+    // Each filler and border cell belongs to the area of the nearest street cell
+    TArray<TPair<FIntPoint, uint8>> Streets;
+    for (const TPair<FIntPoint, FCell>& Pair : Cells)
     {
-        const EChunkRole ChunkRole = Active.Catalog->Chunks[Index].Role;
-        bHasFiller |= ChunkRole == EChunkRole::Filler;
-        bHasBorder |= ChunkRole == EChunkRole::Border;
-        bHasCorner |= ChunkRole == EChunkRole::BorderCorner;
+        Streets.Add({ Pair.Key, Pair.Value.Area });
     }
+    auto NearestArea = [&Streets](const FIntPoint& Key)
+        {
+            uint8 Area = 0;
+            int32 Best = MAX_int32;
+            for (const TPair<FIntPoint, uint8>& Street : Streets)
+            {
+                const int32 Steps = FMath::Abs(Street.Key.X - Key.X) + FMath::Abs(Street.Key.Y - Key.Y);
+                if (Steps < Best)
+                {
+                    Best = Steps;
+                    Area = Street.Value;
+                }
+            }
+            return Area;
+        };
 
     // The rectangle around every street cell
     FIntPoint Min(MAX_int32, MAX_int32);
@@ -630,7 +850,9 @@ void AProcLevelGenerator::AddFillerAndBorder()
                 const FIntPoint Cell(X, Y);
                 if (!Cells.Contains(Cell))
                 {
-                    Cells.Add(Cell).Role = EChunkRole::Filler;
+                    FCell& Filler = Cells.Add(Cell);
+                    Filler.Role = EChunkRole::Filler;
+                    Filler.Area = NearestArea(Cell);
                 }
             }
         }
@@ -671,6 +893,7 @@ void AProcLevelGenerator::AddFillerAndBorder()
                 FCell& Border = Cells.Add(FIntPoint(X, Y));
                 Border.Role = (bOutsideX && bOutsideY) ? EChunkRole::BorderCorner : EChunkRole::Border;
                 Border.OpenMask = FacingMap;
+                Border.Area = NearestArea(FIntPoint(X, Y));
             }
         }
     }
@@ -680,10 +903,11 @@ void AProcLevelGenerator::AddFillerAndBorder()
     }
 }
 
-bool AProcLevelGenerator::AssignObjectives(FRandomStream& Stream)
+bool AProcLevelGenerator::AssignObjectives(FRandomStream& Stream, int32 Area)
 {
-    ObjectiveCells.Reset();
-    if (Active.RequiredObjectives.IsEmpty())
+    const FGameplayTagContainer& Objectives = Areas[Area].Settings.RequiredObjectives;
+    const TOptional<FIntPoint>& Centre = Areas[Area].Centre;
+    if (Objectives.IsEmpty())
     {
         return true;
     }
@@ -693,26 +917,32 @@ bool AProcLevelGenerator::AssignObjectives(FRandomStream& Stream)
     SortCells(Keys);
 
     TArray<int32> NoUses;
-    NoUses.Init(0, Active.Catalog->Chunks.Num());
+    NoUses.Init(0, Map.Catalog->Chunks.Num());
     TArray<int32, TInlineAllocator<4>> Fits;
 
-    for (const FGameplayTag& Objective : Active.RequiredObjectives)
+    for (const FGameplayTag& Objective : Objectives)
     {
         // Street cells where a chunk providing this objective fits its open sides and placement rules
         TArray<FIntPoint> Spots;
         for (const FIntPoint& Key : Keys)
         {
             const FCell& Cell = Cells.FindChecked(Key);
-            if (Cell.Role != EChunkRole::Normal)
+            if (Cell.Role != EChunkRole::Normal || Cell.Area != Area)
+            {
+                continue;
+            }
+
+            // The cells where the areas meet stay streets, for the gates
+            if (IsJoinCell(Key))
             {
                 continue;
             }
 
             FCell AsObjective = Cell;
             AsObjective.Role = EChunkRole::Objective;
-            for (const int32 Index : UsableChunks)
+            for (const int32 Index : Areas[Cell.Area].UsableChunks)
             {
-                const FLevelChunk& Chunk = Active.Catalog->Chunks[Index];
+                const FLevelChunk& Chunk = Map.Catalog->Chunks[Index];
                 if (!Chunk.ObjectiveTags.HasTag(Objective) || !ChunkAllowedAt(Index, Key, AsObjective, NoUses))
                 {
                     continue;
@@ -733,9 +963,9 @@ bool AProcLevelGenerator::AssignObjectives(FRandomStream& Stream)
             return false;
         }
 
-        // The Plaza layout's centre is the objective's home when it fits
-        const FIntPoint Chosen = (PlazaCentre.IsSet() && Spots.Contains(PlazaCentre.GetValue()))
-            ? PlazaCentre.GetValue()
+        // A Plaza area's centre is the objective's home when it fits
+        const FIntPoint Chosen = (Centre.IsSet() && Spots.Contains(Centre.GetValue()))
+            ? Centre.GetValue()
             : Spots[Stream.RandRange(0, Spots.Num() - 1)];
 
         Cells.FindChecked(Chosen).Role = EChunkRole::Objective;
@@ -743,6 +973,19 @@ bool AProcLevelGenerator::AssignObjectives(FRandomStream& Stream)
     }
 
     return true;
+}
+
+bool AProcLevelGenerator::IsJoinCell(const FIntPoint& Key) const
+{
+    // Area 0 joins onto nothing, so its start isn't one
+    for (int32 Area = 1; Area < Areas.Num(); ++Area)
+    {
+        if (Key == Areas[Area].StartCell || Key == Areas[Area].JoinCell)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool AProcLevelGenerator::GrowPath(FRandomStream& Stream, FIntPoint From, int32 Steps, TArray<FIntPoint>& OutPath)
@@ -800,7 +1043,7 @@ void AProcLevelGenerator::Connect(const FIntPoint& A, const FIntPoint& B)
 
         // How often each catalog chunk is used so far, and which chunk each cell got
         TArray<int32> UseCounts;
-        UseCounts.Init(0, Active.Catalog->Chunks.Num());
+        UseCounts.Init(0, Map.Catalog->Chunks.Num());
         TMap<FIntPoint, int32> CellChunks;
 
         auto Place = [&](const FIntPoint& Key, int32 Chunk, int32 Turns)
@@ -816,9 +1059,17 @@ void AProcLevelGenerator::Connect(const FIntPoint& A, const FIntPoint& B)
 
         // Chunks with a Min Count go first, each into a random cell it fits
         TArray<int32, TInlineAllocator<4>> Fits;
-        for (const int32 Index : UsableChunks)
+
+        // In catalog order, so the same seed always places them the same way
+        for (int32 Index = 0; Index < Map.Catalog->Chunks.Num(); ++Index)
         {
-            const FLevelChunk& Chunk = Active.Catalog->Chunks[Index];
+            // Skip chunks no area can use. ChunkAllowedAt keeps each one inside the areas that can.
+            if (!Areas.ContainsByPredicate([Index](const FGeneratedArea& Area) { return Area.UsableChunks.Contains(Index); }))
+            {
+                continue;
+            }
+
+            const FLevelChunk& Chunk = Map.Catalog->Chunks[Index];
             for (int32 Placed = 0; Placed < Chunk.MinCount; ++Placed)
             {
                 TArray<TPair<FIntPoint, int32>> Spots;
@@ -893,21 +1144,24 @@ void AProcLevelGenerator::Connect(const FIntPoint& A, const FIntPoint& B)
             }
         }
 
+        // Each cell picks from its own area's chunks, weighted by its own area's settings
+        const FGeneratedArea& Area = Areas[Cell.Area];
+
         TArray<FOption> Options;
         TArray<int32, TInlineAllocator<4>> Fits;
-        for (const int32 Index : UsableChunks)
+        for (const int32 Index : Area.UsableChunks)
         {
             if (!ChunkAllowedAt(Index, Key, Cell, UseCounts))
             {
                 continue;
             }
 
-            const FLevelChunk& Chunk = Active.Catalog->Chunks[Index];
+            const FLevelChunk& Chunk = Map.Catalog->Chunks[Index];
             FitTurns(Chunk, Cell.OpenMask, Fits);
 
             // Split the weight so a symmetric chunk isn't picked more just because more turns fit.
             // Each earlier use in this level multiplies it by the Repeat Penalty.
-            const float Repeat = FMath::Pow(Active.RepeatPenalty, static_cast<float>(UseCounts[Index]));
+            const float Repeat = FMath::Pow(Area.Settings.RepeatPenalty, static_cast<float>(UseCounts[Index]));
             for (const int32 Turns : Fits)
             {
                 Options.Add({ Index, Turns, Chunk.Weight / Fits.Num() * Repeat, NeighbourChunks.Contains(Index) });
@@ -920,7 +1174,7 @@ void AProcLevelGenerator::Connect(const FIntPoint& A, const FIntPoint& B)
         }
 
         // Drop chunks that match a neighbour, unless nothing else fits
-        if (Active.bAvoidSameNeighbour && Options.ContainsByPredicate([](const FOption& Option) { return !Option.bSameAsNeighbour; }))
+        if (Area.Settings.bAvoidSameNeighbour && Options.ContainsByPredicate([](const FOption& Option) { return !Option.bSameAsNeighbour; }))
         {
             Options.RemoveAll([](const FOption& Option) { return Option.bSameAsNeighbour; });
         }
@@ -959,9 +1213,15 @@ void AProcLevelGenerator::Connect(const FIntPoint& A, const FIntPoint& B)
 
     bool AProcLevelGenerator::ChunkAllowedAt(int32 ChunkIndex, const FIntPoint& Key, const FCell& Cell, const TArray<int32>& UseCounts) const
     {
-        const FLevelChunk& Chunk = Active.Catalog->Chunks[ChunkIndex];
+        const FLevelChunk& Chunk = Map.Catalog->Chunks[ChunkIndex];
 
         if (Chunk.Role != Cell.Role)
+        {
+            return false;
+        }
+
+        // Only chunks that fit this cell's area's mission tags, theme and layout
+        if (!Areas[Cell.Area].UsableChunks.Contains(ChunkIndex))
         {
             return false;
         }
@@ -981,7 +1241,7 @@ void AProcLevelGenerator::Connect(const FIntPoint& A, const FIntPoint& B)
             return false;
         }
 
-        if (CellsFromStart(Key, Cell.DistanceFromStart) < Chunk.MinCellsFromStart)
+        if (CellsFromStart(Key, Cell.DistanceFromStart, AreaStartCell(Cell.Area)) < Chunk.MinCellsFromStart)
         {
             return false;
         }
@@ -1016,7 +1276,7 @@ void AProcLevelGenerator::Connect(const FIntPoint& A, const FIntPoint& B)
 void AProcLevelGenerator::LoadChunks(const TArray<FPlacement>& Placements)
 {
     // Instant: load them all now so the player has ground under them straight away
-    if (Active.RevealStepTime <= 0.0f)
+    if (Map.RevealStepTime <= 0.0f)
     {
         for (const FPlacement& Placement : Placements)
         {
@@ -1027,13 +1287,14 @@ void AProcLevelGenerator::LoadChunks(const TArray<FPlacement>& Placements)
         return;
     }
 
-    // Reveal: streets spread out from the start, then the filler blocks, then the border closes in
-    auto RevealKey = [this](const FPlacement& Placement)
+    // Reveal: each area's streets spread out from its start in play order, then the filler blocks, then the border closes in
+    const int32 FillerGroup = Areas.Num();
+    auto RevealKey = [this, FillerGroup](const FPlacement& Placement)
         {
             const FCell& Cell = Cells.FindChecked(Placement.Cell);
             const bool bBorder = Cell.Role == EChunkRole::Border || Cell.Role == EChunkRole::BorderCorner;
-            const int32 Group = bBorder ? 2 : (Cell.Role == EChunkRole::Filler ? 1 : 0);
-            const int32 Distance = Group == 0 ? Cell.DistanceFromStart : FMath::Abs(Placement.Cell.X) + FMath::Abs(Placement.Cell.Y);
+            const int32 Group = bBorder ? FillerGroup + 1 : (Cell.Role == EChunkRole::Filler ? FillerGroup : Cell.Area);
+            const int32 Distance = Group < FillerGroup ? Cell.DistanceFromStart : FMath::Abs(Placement.Cell.X) + FMath::Abs(Placement.Cell.Y);
             return FIntPoint(Group, Distance);
         };
 
@@ -1047,10 +1308,10 @@ void AProcLevelGenerator::LoadChunks(const TArray<FPlacement>& Placements)
     NextReveal = 0;
 
     UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: Revealing %d chunks, one every %.2fs after %.1fs."),
-        PendingPlacements.Num(), Active.RevealStepTime, Active.RevealStartDelay);
+        PendingPlacements.Num(), Map.RevealStepTime, Map.RevealStartDelay);
 
     // The timer is set first so the first call can clear it if that was the only chunk
-    GetWorldTimerManager().SetTimer(RevealTimer, this, &AProcLevelGenerator::RevealNextChunk, Active.RevealStepTime, true, Active.RevealStartDelay);
+    GetWorldTimerManager().SetTimer(RevealTimer, this, &AProcLevelGenerator::RevealNextChunk, Map.RevealStepTime, true, Map.RevealStartDelay);
 
     // The start chunk loads now so the player has ground under them
     RevealNextChunk();
@@ -1058,8 +1319,8 @@ void AProcLevelGenerator::LoadChunks(const TArray<FPlacement>& Placements)
 
 void AProcLevelGenerator::LoadChunk(const FPlacement& Placement)
 {
-    const FLevelChunk& Chunk = Active.Catalog->Chunks[Placement.Chunk];
-    const float CellSize = Active.Catalog->CellSize;
+    const FLevelChunk& Chunk = Map.Catalog->Chunks[Placement.Chunk];
+    const float CellSize = Map.Catalog->CellSize;
     const FVector Location = GetActorLocation() + FVector(Placement.Cell.X * CellSize, Placement.Cell.Y * CellSize, 0.0f);
     const FRotator Rotation(0.0f, Placement.Turns * 90.0f, 0.0f);
 
@@ -1097,31 +1358,112 @@ void AProcLevelGenerator::RevealNextChunk()
 
 void AProcLevelGenerator::FinishLoading()
 {
+    // A cold load can still be adding chunks to the world after the flush. Their markers don't exist until they're visible.
+    int32 NotVisible = 0;
+    for (const ULevelStreamingDynamic* Streaming : LoadedChunks)
+    {
+        if (Streaming && !Streaming->IsLevelVisible())
+        {
+            ++NotVisible;
+        }
+    }
+
+    const float Now = GetWorld()->GetTimeSeconds();
+    if (ChunkWaitStart < 0.0f)
+    {
+        ChunkWaitStart = Now;
+    }
+
+    if (NotVisible > 0)
+    {
+        if (Now - ChunkWaitStart < Map.MaxNavWait)
+        {
+            UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: Waiting for %d of %d chunks to become visible."), NotVisible, LoadedChunks.Num());
+            GetWorldTimerManager().SetTimer(NavTimer, this, &AProcLevelGenerator::FinishLoading, Map.NavCheckInterval, false);
+            return;
+        }
+
+        UE_LOG(LogTemp, Warning, TEXT("ProcLevelGenerator: %d chunks still not visible after %.1fs. Placing spawns anyway."), NotVisible, Now - ChunkWaitStart);
+    }
+
+    ChunkWaitStart = -1.0f;
+
     UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: Seed %d, %d chunks loaded."), UsedSeed, LoadedChunks.Num());
 
     // Every chunk's markers exist now. Place the mission's actors before the mission counts them.
-    ApplySpawnRules();
+    // Later areas wait for SpawnArea, when their mission starts.
+    SpawnArea(0);
 
     NavWaitStart = GetWorld()->GetTimeSeconds();
-    GetWorldTimerManager().SetTimer(NavTimer, this, &AProcLevelGenerator::CheckNavigation, Active.NavCheckInterval, true);
+    GetWorldTimerManager().SetTimer(NavTimer, this, &AProcLevelGenerator::CheckNavigation, Map.NavCheckInterval, true);
 }
 
-bool AProcLevelGenerator::SpawnRulesFit(const TArray<FPlacement>& Placements) const
+TArray<AActor*> AProcLevelGenerator::SpawnArea(int32 Area)
 {
-    if (Active.SpawnRules.Num() == 0)
+    TArray<AActor*> Placed;
+    if (!Areas.IsValidIndex(Area) || Areas[Area].bSpawned)
+    {
+        return Placed;
+    }
+    Areas[Area].bSpawned = true;
+
+    UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: Spawning area %d."), Area + 1);
+    const int32 First = SpawnedActors.Num();
+    ApplySpawnRules(Area);
+
+    // Everything this area's rules just added
+    for (int32 Index = First; Index < SpawnedActors.Num(); ++Index)
+    {
+        Placed.Add(SpawnedActors[Index]);
+    }
+    return Placed;
+}
+
+int32 AProcLevelGenerator::GetAreaAt(const FVector& Location) const
+{
+    if (Map.Catalog == nullptr)
+    {
+        return INDEX_NONE;
+    }
+
+    const float CellSize = Map.Catalog->CellSize;
+    const FVector Local = Location - GetActorLocation();
+    const FCell* Cell = Cells.Find(FIntPoint(FMath::RoundToInt(Local.X / CellSize), FMath::RoundToInt(Local.Y / CellSize)));
+    return Cell ? Cell->Area : INDEX_NONE;
+}
+
+FVector AProcLevelGenerator::GetAreaStartLocation(int32 Area) const
+{
+    if (Map.Catalog == nullptr)
+    {
+        return GetActorLocation();
+    }
+
+    const float CellSize = Map.Catalog->CellSize;
+    const FIntPoint Start = AreaStartCell(Area);
+    return GetActorLocation() + FVector(Start.X * CellSize, Start.Y * CellSize, 0.0f);
+}
+
+bool AProcLevelGenerator::SpawnRulesFit(const TArray<FPlacement>& Placements, int32 Area) const
+{
+    const TArray<FMissionSpawnRule>& Rules = Areas[Area].Settings.SpawnRules;
+    if (Rules.Num() == 0)
     {
         return true;
     }
 
-    // Markers each cell has left, from the catalog's counts for the chunk placed there
+    // Markers each of this area's cells has left, from the catalog's counts for the chunk placed there
     TMap<FIntPoint, TMap<FGameplayTag, int32>> Left;
     for (const FPlacement& Placement : Placements)
     {
-        Left.Add(Placement.Cell, Active.Catalog->Chunks[Placement.Chunk].MarkerCounts);
+        if (Cells.FindChecked(Placement.Cell).Area == Area)
+        {
+            Left.Add(Placement.Cell, Map.Catalog->Chunks[Placement.Chunk].MarkerCounts);
+        }
     }
 
     // Same filters as ApplySpawnRules. Each rule holds back its Count Min so later rules can't count those markers.
-    for (const FMissionSpawnRule& Rule : Active.SpawnRules)
+    for (const FMissionSpawnRule& Rule : Rules)
     {
         if (!Rule.ActorClass || !Rule.MarkerTag.IsValid() || Rule.CountMin <= 0)
         {
@@ -1137,7 +1479,7 @@ bool AProcLevelGenerator::SpawnRulesFit(const TArray<FPlacement>& Placements) co
             }
 
             const FCell& Cell = Cells.FindChecked(Pair.Key);
-            const int32 Distance = CellsFromStart(Pair.Key, Cell.DistanceFromStart);
+            const int32 Distance = CellsFromStart(Pair.Key, Cell.DistanceFromStart, AreaStartCell(Area));
             if (Distance < Rule.MinCellsFromStart || (Rule.MaxCellsFromStart > 0 && Distance > Rule.MaxCellsFromStart))
             {
                 continue;
@@ -1166,8 +1508,8 @@ bool AProcLevelGenerator::SpawnRulesFit(const TArray<FPlacement>& Placements) co
 
         if (Needed > 0)
         {
-            UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: Layout thrown out. Spawn rule %s needs %d on %s, only %d fit."),
-                *Rule.ActorClass->GetName(), Rule.CountMin, *Rule.MarkerTag.ToString(), Rule.CountMin - Needed);
+            UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: Layout thrown out. Area %d spawn rule %s needs %d on %s, only %d fit."),
+                Area + 1, *Rule.ActorClass->GetName(), Rule.CountMin, *Rule.MarkerTag.ToString(), Rule.CountMin - Needed);
             return false;
         }
     }
@@ -1175,22 +1517,23 @@ bool AProcLevelGenerator::SpawnRulesFit(const TArray<FPlacement>& Placements) co
     return true;
 }
 
-void AProcLevelGenerator::ApplySpawnRules()
+void AProcLevelGenerator::ApplySpawnRules(int32 Area)
 {
-    if (Active.SpawnRules.Num() == 0)
+    const TArray<FMissionSpawnRule>& Rules = Areas[Area].Settings.SpawnRules;
+    if (Rules.Num() == 0)
     {
         return;
     }
 
-    // Its own stream, so the same seed gives the same spawns however many layouts were tried
-    FRandomStream Stream(UsedSeed + 1);
+    // Its own stream per area, so the same seed gives the same spawns however many layouts were tried
+    FRandomStream Stream(UsedSeed + 1 + Area);
     const FVector Origin = GetActorLocation();
-    const float CellSize = Active.Catalog->CellSize;
+    const float CellSize = Map.Catalog->CellSize;
 
     // A marker one rule used is never used again
     TSet<const AMissionMarker*> UsedMarkers;
 
-    for (const FMissionSpawnRule& Rule : Active.SpawnRules)
+    for (const FMissionSpawnRule& Rule : Rules)
     {
         if (!Rule.ActorClass || !Rule.MarkerTag.IsValid())
         {
@@ -1212,13 +1555,14 @@ void AProcLevelGenerator::ApplySpawnRules()
 
             const FVector Local = Marker->GetActorLocation() - Origin;
             const FIntPoint Key(FMath::RoundToInt(Local.X / CellSize), FMath::RoundToInt(Local.Y / CellSize));
+            // Only markers in this area's cells
             const FCell* Cell = Cells.Find(Key);
-            if (Cell == nullptr)
+            if (Cell == nullptr || Cell->Area != Area)
             {
                 continue;
             }
 
-            const int32 Distance = CellsFromStart(Key, Cell->DistanceFromStart);
+            const int32 Distance = CellsFromStart(Key, Cell->DistanceFromStart, AreaStartCell(Area));
             if (Distance < Rule.MinCellsFromStart || (Rule.MaxCellsFromStart > 0 && Distance > Rule.MaxCellsFromStart))
             {
                 continue;
@@ -1282,14 +1626,75 @@ void AProcLevelGenerator::ApplySpawnRules()
             ++Placed;
         }
 
-        UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: Spawn rule %s on %s placed %d (wanted %d, %d markers in range)."),
-            *Rule.ActorClass->GetName(), *Rule.MarkerTag.ToString(), Placed, Wanted, Spots.Num());
+        UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: Area %d spawn rule %s on %s placed %d (wanted %d, %d markers in range)."),
+            Area + 1, *Rule.ActorClass->GetName(), *Rule.MarkerTag.ToString(), Placed, Wanted, Spots.Num());
 
         if (Placed < Rule.CountMin)
         {
             UE_LOG(LogTemp, Warning, TEXT("ProcLevelGenerator: Spawn rule %s placed %d, fewer than its Count Min %d. Not enough %s markers in range."),
                 *Rule.ActorClass->GetName(), Placed, Rule.CountMin, *Rule.MarkerTag.ToString());
         }
+    }
+}
+
+void AProcLevelGenerator::PlaceGates()
+{
+    // One gate where each area joins onto the one before it
+    const float CellSize = Map.Catalog->CellSize;
+    for (int32 Area = 1; Area < Areas.Num(); ++Area)
+    {
+        FGeneratedArea& Joined = Areas[Area];
+
+        // Which side of the earlier area's exit this area is on
+        int32 Side = INDEX_NONE;
+        for (int32 Dir = 0; Dir < 4; ++Dir)
+        {
+            if (Joined.StartCell - Joined.JoinCell == Directions[Dir])
+            {
+                Side = Dir;
+                break;
+            }
+        }
+        if (Side == INDEX_NONE)
+        {
+            UE_LOG(LogTemp, Warning, TEXT("ProcLevelGenerator: Area %d's exit and area %d's start aren't side by side. No gate."), Area, Area + 1);
+            continue;
+        }
+
+        // The gate belongs to the mission it leads out of
+        const UMissionDefinition* Before = Areas[Area - 1].Mission;
+        TSubclassOf<AChainGate> SetClass;
+        if (Before != nullptr)
+        {
+            SetClass = Before->GateClass;
+        }
+        UClass* GateClass = SetClass ? SetClass.Get() : AChainGate::StaticClass();
+        if (!SetClass)
+        {
+            UE_LOG(LogTemp, Warning, TEXT("ProcLevelGenerator: The mission before area %d sets no Gate Class. Using a plain invisible gate."), Area + 1);
+        }
+
+        // On the edge between the two cells, on the floor
+        const FVector Location = GetActorLocation() + FVector(
+            (Joined.JoinCell.X + Joined.StartCell.X) * 0.5f * CellSize,
+            (Joined.JoinCell.Y + Joined.StartCell.Y) * 0.5f * CellSize,
+            0.0f);
+
+        // North is +X at yaw 0, and each side after it is a quarter turn clockwise. The gate faces into the new area.
+        const FRotator Rotation(0.0f, Side * 90.0f, 0.0f);
+
+        FActorSpawnParameters Params;
+        Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+        Joined.GateIn = GetWorld()->SpawnActor<AChainGate>(GateClass, Location, Rotation, Params);
+        if (Joined.GateIn == nullptr)
+        {
+            UE_LOG(LogTemp, Warning, TEXT("ProcLevelGenerator: Could not place the gate into area %d."), Area + 1);
+            continue;
+        }
+
+        Joined.GateIn->FitToCell(CellSize);
+        UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: Gate %s into area %d placed between (%d, %d) and (%d, %d), facing yaw %.0f."),
+            *GateClass->GetName(), Area + 1, Joined.JoinCell.X, Joined.JoinCell.Y, Joined.StartCell.X, Joined.StartCell.Y, Rotation.Yaw);
     }
 }
 
@@ -1347,7 +1752,7 @@ void AProcLevelGenerator::FitKillVolume()
         return;
     }
 
-    const FVector2D Size = FitVolumeToLayout(KillVolume, KillVolumeMargin);
+    const FVector2D Size = FitVolumeToLayout(KillVolume, Map.KillVolumeMargin);
     if (!Size.IsZero())
     {
         UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: Kill Volume fitted to %.0f x %.0f m under the level."), Size.X / 100.0f, Size.Y / 100.0f);
@@ -1362,7 +1767,7 @@ void AProcLevelGenerator::FitNavBounds()
         return;
     }
 
-    const FVector2D Size = FitVolumeToLayout(NavBoundsVolume, NavBoundsMargin);
+    const FVector2D Size = FitVolumeToLayout(NavBoundsVolume, Map.NavBoundsMargin);
     if (Size.IsZero())
     {
         return;
@@ -1389,7 +1794,7 @@ FVector2D AProcLevelGenerator::FitVolumeToLayout(AVolume* Volume, float Margin) 
     }
 
     // From cell centres out to the chunks' outer edges, plus the margin
-    const float CellSize = Active.Catalog->CellSize;
+    const float CellSize = Map.Catalog->CellSize;
     const float Reach = CellSize * 0.5f + Margin;
     const FVector Origin = GetActorLocation();
     const FVector2D Low(Origin.X + Min.X * CellSize - Reach, Origin.Y + Min.Y * CellSize - Reach);
@@ -1436,7 +1841,7 @@ void AProcLevelGenerator::CheckNavigation()
                 Waited, bBuilding ? 1 : 0, bDirty ? 1 : 0,
                 NavSys->GetNumRemainingBuildTasks(), NavSys->GetNumRunningBuildTasks());
 
-            if (Waited < Active.MaxNavWait)
+            if (Waited < Map.MaxNavWait)
             {
                 return;
             }

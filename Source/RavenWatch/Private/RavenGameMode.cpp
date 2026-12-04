@@ -14,6 +14,10 @@
 #include "ProcLevelGenerator.h"
 #include "MissionMarker.h"
 #include "WBP_EndResults.h"
+#include "ChainGate.h"
+#include "ExitZone.h"
+#include "CodeGameInstance.h"
+#include "MissionDefinition.h"
 #include "Blueprint/UserWidget.h"
 #include "Components/AudioComponent.h"
 #include "EngineUtils.h"
@@ -24,6 +28,7 @@
 ARavenGameMode::ARavenGameMode()
 {
     EndRule = EMissionEndRule::ClearEnemies;
+    bEndsChain = false;
     MinSurvivorsSaved = 1;
     bEnemiesHuntSurvivors = false;
     TotalSurvivors = 0;
@@ -51,6 +56,23 @@ ARavenGameMode::ARavenGameMode()
     WaveSpawnsRemaining = 0;
     bWaveActive = false;
     bWavesFinished = false;
+    NextAreaAlertFormat = NSLOCTEXT("Objective", "NextAreaAlert", "Objective complete! The way to {Mission} is open");
+    ObjectiveNextAreaFormat = NSLOCTEXT("Objective", "NextArea", "Head to the next area: {Mission}");
+    ObjectiveExitFormat = NSLOCTEXT("Objective", "Exit", "Reach the exit");
+    bShowExitWaypoint = true;
+    bReachedExit = false;
+    ObjectiveEscortFormat = NSLOCTEXT("Objective", "Escort", "Survivors escorted: {Saved} / {Total}");
+    bSpawnWavesBehindPlayer = false;
+    EscortSurvivorClass = nullptr;
+    EscortSurvivorCount = 5;
+    EscortSpawnRadius = 400.0f;
+    ObjectiveHoldoutFormat = NSLOCTEXT("Objective", "Holdout", "Hold out: {Time}");
+    HoldoutSeconds = 120.0f;
+    bHoldoutDone = false;
+    bChainPending = false;
+    bShowNextAreaWaypoint = false;
+    bAwaitingNextArea = false;
+    CurrentArea = 0;
 }
 
 void ARavenGameMode::BeginPlay()
@@ -65,6 +87,12 @@ void ARavenGameMode::BeginPlay()
     bPlayerLost = false;
     bTrackingObjective = false;
     bMissionStarted = false;
+    bChainPending = false;
+    bShowNextAreaWaypoint = false;
+    bAwaitingNextArea = false;
+    CurrentArea = 0;
+    bReachedExit = false;
+    ExitZones.Reset();
 
     UWorld* World = GetWorld();
     if (World == nullptr)
@@ -132,13 +160,30 @@ void ARavenGameMode::StartMission()
         RegisterSurvivor(*It);
     }
 
+    for (TActorIterator<AExitZone> It(World); It; ++It)
+    {
+        RegisterExitZone(*It);
+    }
+
     // Already bound in BeginPlay. Again here in case the player spawned late. It never binds twice.
     BindPlayerDeath();
+
+    SetUpChain();
+    BeginObjective();
+}
+
+void ARavenGameMode::BeginObjective()
+{
+    if (EndRule == EMissionEndRule::EscortSurvivors)
+    {
+        SpawnEscortSurvivors();
+    }
 
     bTrackingObjective = LivingTargets > 0;
     UE_LOG(LogTemp, Log, TEXT("RavenGameMode: Living targets at start: %d. Survivors at start: %d."), LivingTargets, TotalSurvivors);
 
-    if ((EndRule == EMissionEndRule::RescueSurvivors || EndRule == EMissionEndRule::RescueAndClear) && TotalSurvivors == 0)
+    const bool bNeedsSurvivors = EndRule == EMissionEndRule::RescueSurvivors || EndRule == EMissionEndRule::RescueAndClear || EndRule == EMissionEndRule::EscortSurvivors;
+    if (bNeedsSurvivors && TotalSurvivors == 0)
     {
         UE_LOG(LogTemp, Warning, TEXT("RavenGameMode: End rule needs survivors but none are in the level. The level cannot be won."));
     }
@@ -149,13 +194,279 @@ void ARavenGameMode::StartMission()
         MinSurvivorsSaved = TotalSurvivors;
     }
 
+    if ((EndRule == EMissionEndRule::ReachExit || EndRule == EMissionEndRule::EscortSurvivors) && ExitZones.Num() == 0)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RavenGameMode: End rule is %s but no exit zone is in the level. Add one with a spawn rule. The level cannot be won."), *UEnum::GetDisplayValueAsText(EndRule).ToString());
+    }
+
     if (EndRule == EMissionEndRule::DefendShelter)
     {
         StartDefend();
     }
 
-    BroadcastObjective();
+    if (EndRule == EMissionEndRule::Survive)
+    {
+        StartHoldout();
+    }
 
+    BroadcastObjective();
+}
+
+void ARavenGameMode::SetUpChain()
+{
+    bChainPending = false;
+
+    if (Generator == nullptr)
+    {
+        TActorIterator<AProcLevelGenerator> It(GetWorld());
+        Generator = It ? *It : nullptr;
+    }
+
+    // Nothing follows the last area
+    const int32 NextArea = CurrentArea + 1;
+    if (Generator == nullptr || NextArea >= Generator->GetAreaCount())
+    {
+        return;
+    }
+
+    NextMission = Generator->GetAreaMission(NextArea);
+    ChainGate = Generator->GetGateInto(NextArea);
+    if (NextMission == nullptr || ChainGate == nullptr)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RavenGameMode: Area %d was built without a mission or a gate. It stays closed."), NextArea + 1);
+        return;
+    }
+
+    NextRules = NextMission->GameMode.LoadSynchronous();
+    if (NextRules == nullptr)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RavenGameMode: %s has no Game Mode. Area %d keeps the current rules."), *NextMission->GetName(), NextArea + 1);
+        NextRules = GetClass();
+    }
+
+    const UMissionDefinition* Mission = Generator->GetAreaMission(CurrentArea);
+    bShowNextAreaWaypoint = Mission != nullptr && Mission->bShowNextMissionWaypoint;
+    ChainGate->OnPlayerEnteredArea.AddDynamic(this, &ARavenGameMode::HandleEnteredNextArea);
+    bChainPending = true;
+
+    UE_LOG(LogTemp, Log, TEXT("RavenGameMode: Chained to %s (%s). Area %d opens when this mission is won."),
+        *NextMission->GetName(), *UEnum::GetDisplayValueAsText(NextRules->GetDefaultObject<ARavenGameMode>()->EndRule).ToString(), NextArea + 1);
+}
+
+bool ARavenGameMode::HandOffToNextMission()
+{
+    if (!bChainPending)
+    {
+        return false;
+    }
+    bChainPending = false;
+    bAwaitingNextArea = true;
+
+    UE_LOG(LogTemp, Log, TEXT("RavenGameMode: Mission %d complete (%s). Gate open, waiting for the player in area %d."),
+        CurrentArea + 1, *UEnum::GetDisplayValueAsText(EndRule).ToString(), CurrentArea + 2);
+
+    if (ChainGate)
+    {
+        ChainGate->Open();
+    }
+
+    FFormatNamedArguments Args;
+    Args.Add(TEXT("Mission"), NextMission->DisplayName);
+    OnMissionAlert.Broadcast(FText::Format(NextAreaAlertFormat, Args));
+    BroadcastObjective();
+    return true;
+}
+
+void ARavenGameMode::HandleEnteredNextArea()
+{
+    if (!bAwaitingNextArea || bPlayerLost)
+    {
+        return;
+    }
+    bAwaitingNextArea = false;
+    ++CurrentArea;
+
+    // Spawners left in earlier areas stop, so they can't feed enemies into this mission
+    for (TActorIterator<ABaseSpawner> It(GetWorld()); It; ++It)
+    {
+        if (!IsInCurrentArea(*It))
+        {
+            It->StopSpawning();
+        }
+    }
+
+    // The next mission plays by its own game mode's rules
+    if (NextRules)
+    {
+        CopyRulesFrom(NextRules->GetDefaultObject<ARavenGameMode>());
+    }
+
+    // Counts start fresh. The last mission's leftovers are no longer tracked.
+    if (Shelter)
+    {
+        Shelter->OnShelterDestroyed.RemoveDynamic(this, &ARavenGameMode::HandleShelterDestroyed);
+        Shelter = nullptr;
+    }
+    CountedTargets.Reset();
+    CountedSurvivors.Reset();
+    LivingTargets = 0;
+    TotalSurvivors = 0;
+    SurvivorsSaved = 0;
+    SurvivorsLost = 0;
+    bTrackingObjective = false;
+    for (const TWeakObjectPtr<AExitZone>& Zone : ExitZones)
+    {
+        if (Zone.IsValid())
+        {
+            Zone->OnPlayerReached.RemoveDynamic(this, &ARavenGameMode::HandleExitReached);
+        }
+    }
+    ExitZones.Reset();
+    bReachedExit = false;
+    bHoldoutDone = false;
+    GetWorldTimerManager().ClearTimer(HoldoutTimerHandle);
+    GetWorldTimerManager().ClearTimer(HoldoutTickHandle);
+    StopWaves();
+    CurrentWaveIndex = -1;
+    bWavesFinished = false;
+
+    UE_LOG(LogTemp, Log, TEXT("RavenGameMode: Mission %d started: %s (%s)."),
+        CurrentArea + 1, *NextMission->GetName(), *UEnum::GetDisplayValueAsText(EndRule).ToString());
+
+    // This area's actors appear now, and the mission counts exactly those
+    const TArray<AActor*> Placed = Generator ? Generator->SpawnArea(CurrentArea) : TArray<AActor*>();
+    for (AActor* Actor : Placed)
+    {
+        if (ASurvivor* Survivor = Cast<ASurvivor>(Actor))
+        {
+            RegisterSurvivor(Survivor);
+        }
+        else if (Cast<ABaseEnemy>(Actor) || Cast<ABaseSpawner>(Actor))
+        {
+            RegisterTarget(Actor);
+        }
+        else if (AExitZone* Zone = Cast<AExitZone>(Actor))
+        {
+            RegisterExitZone(Zone);
+        }
+    }
+
+    // Gets the area after this one ready, if the chain goes on
+    SetUpChain();
+    BeginObjective();
+}
+
+void ARavenGameMode::CopyRulesFrom(const ARavenGameMode* Rules)
+{
+    if (Rules == nullptr)
+    {
+        return;
+    }
+
+    EndRule = Rules->EndRule;
+    MinSurvivorsSaved = Rules->MinSurvivorsSaved;
+    bEnemiesHuntSurvivors = Rules->bEnemiesHuntSurvivors;
+    bShowExitWaypoint = Rules->bShowExitWaypoint;
+    HoldoutSeconds = Rules->HoldoutSeconds;
+    bAmbushSurvivors = Rules->bAmbushSurvivors;
+    AmbushEnemyClass = Rules->AmbushEnemyClass;
+    AmbushChance = Rules->AmbushChance;
+    AmbushCountMin = Rules->AmbushCountMin;
+    AmbushCountMax = Rules->AmbushCountMax;
+    AmbushDelay = Rules->AmbushDelay;
+    AmbushSpawnDistance = Rules->AmbushSpawnDistance;
+    DefendWaves = Rules->DefendWaves;
+    EnemySpawnTag = Rules->EnemySpawnTag;
+    SpawnScatterRadius = Rules->SpawnScatterRadius;
+    MinSpawnDistanceFromPlayer = Rules->MinSpawnDistanceFromPlayer;
+    bSpawnWavesBehindPlayer = Rules->bSpawnWavesBehindPlayer;
+    EscortSurvivorClass = Rules->EscortSurvivorClass;
+    EscortSurvivorCount = Rules->EscortSurvivorCount;
+    EscortSpawnRadius = Rules->EscortSpawnRadius;
+}
+
+bool ARavenGameMode::IsInCurrentArea(const AActor* Actor) const
+{
+    if (Actor == nullptr)
+    {
+        return false;
+    }
+    if (Generator == nullptr || Generator->GetAreaCount() < 2)
+    {
+        return true;
+    }
+    return Generator->GetAreaAt(Actor->GetActorLocation()) == CurrentArea;
+}
+
+bool ARavenGameMode::GetWaypoint(FVector& OutLocation) const
+{
+    if (bAwaitingNextArea)
+    {
+        if (!bShowNextAreaWaypoint || Generator == nullptr)
+        {
+            return false;
+        }
+        OutLocation = Generator->GetAreaStartLocation(CurrentArea + 1);
+        return true;
+    }
+
+    if (!bShowExitWaypoint || !bMissionStarted || bObjectiveWon || bPlayerLost)
+    {
+        return false;
+    }
+    const bool bLeadingSurvivors = EndRule == EMissionEndRule::EscortSurvivors && IsAnyoneFollowing();
+    if (EndRule != EMissionEndRule::ReachExit && !bLeadingSurvivors)
+    {
+        return false;
+    }
+
+    // The nearest exit zone to the player
+    const APawn* Player = UGameplayStatics::GetPlayerPawn(this, 0);
+    if (Player == nullptr)
+    {
+        return false;
+    }
+
+    float BestDistSq = TNumericLimits<float>::Max();
+    bool bFound = false;
+    for (const TWeakObjectPtr<AExitZone>& Zone : ExitZones)
+    {
+        if (!Zone.IsValid())
+        {
+            continue;
+        }
+        const float DistSq = FVector::DistSquared(Zone->GetActorLocation(), Player->GetActorLocation());
+        if (DistSq < BestDistSq)
+        {
+            BestDistSq = DistSq;
+            OutLocation = Zone->GetActorLocation();
+            bFound = true;
+        }
+    }
+    return bFound;
+}
+
+void ARavenGameMode::RegisterExitZone(AExitZone* Zone)
+{
+    if (Zone == nullptr || ExitZones.Contains(Zone))
+    {
+        return;
+    }
+
+    ExitZones.Add(Zone);
+    Zone->OnPlayerReached.AddUniqueDynamic(this, &ARavenGameMode::HandleExitReached);
+}
+
+void ARavenGameMode::HandleExitReached(AExitZone* Zone)
+{
+    if (EndRule != EMissionEndRule::ReachExit || bReachedExit || bAwaitingNextArea || !ExitZones.Contains(Zone))
+    {
+        return;
+    }
+
+    UE_LOG(LogTemp, Log, TEXT("RavenGameMode: Player reached exit zone %s."), *Zone->GetName());
+    bReachedExit = true;
+    CheckObjective();
 }
 
 void ARavenGameMode::SetLevelMusicPaused(bool bPaused)
@@ -269,6 +580,72 @@ void ARavenGameMode::RegisterSurvivor(ASurvivor* Survivor)
     {
         Survivor->SetHuntedByEnemies(true);
     }
+    Survivor->SetFollowsPlayer(EndRule == EMissionEndRule::EscortSurvivors);
+}
+
+void ARavenGameMode::SpawnEscortSurvivors()
+{
+    UWorld* World = GetWorld();
+    const APawn* Player = UGameplayStatics::GetPlayerPawn(this, 0);
+    if (EscortSurvivorCount <= 0 || World == nullptr || Player == nullptr)
+    {
+        return;
+    }
+    if (EscortSurvivorClass == nullptr)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RavenGameMode: Escort Survivor Class is empty. Set it on the game mode Blueprint."));
+        return;
+    }
+
+    // Lift by the capsule so they stand on the floor
+    float HalfHeight = 0.0f;
+    if (const ACharacter* Defaults = EscortSurvivorClass->GetDefaultObject<ACharacter>())
+    {
+        HalfHeight = Defaults->GetCapsuleComponent() ? Defaults->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 0.0f;
+    }
+
+    UNavigationSystemV1* NavSys = UNavigationSystemV1::GetCurrent(World);
+    FActorSpawnParameters Params;
+    Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+
+    int32 Spawned = 0;
+    for (int32 i = 0; i < EscortSurvivorCount; ++i)
+    {
+        // A random reachable point near the player, or a ring around them without a NavMesh
+        const float Angle = 2.0f * PI * i / EscortSurvivorCount;
+        FVector Location = Player->GetActorLocation() + FVector(FMath::Cos(Angle), FMath::Sin(Angle), 0.0f) * EscortSpawnRadius;
+        FNavLocation Point;
+        if (NavSys && NavSys->GetRandomReachablePointInRadius(Player->GetActorLocation(), EscortSpawnRadius, Point))
+        {
+            Location = Point.Location + FVector(0.0f, 0.0f, HalfHeight);
+        }
+
+        const FRotator Facing(0.0f, Player->GetActorRotation().Yaw, 0.0f);
+        ASurvivor* Survivor = World->SpawnActor<ASurvivor>(EscortSurvivorClass, Location, Facing, Params);
+        if (Survivor == nullptr)
+        {
+            continue;
+        }
+
+        RegisterSurvivor(Survivor);
+        Survivor->JoinPlayer();
+        Spawned++;
+    }
+
+    UE_LOG(LogTemp, Log, TEXT("RavenGameMode: Escort of %d survivors. %d must reach an exit."), Spawned, MinSurvivorsSaved);
+}
+
+bool ARavenGameMode::IsAnyoneFollowing() const
+{
+    for (const TWeakObjectPtr<AActor>& Ptr : CountedSurvivors)
+    {
+        const ASurvivor* Survivor = Cast<ASurvivor>(Ptr.Get());
+        if (Survivor && Survivor->GetSurvivorState() == ESurvivorState::Following)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 void ARavenGameMode::GetLivingSurvivors(TArray<ASurvivor*>& OutSurvivors) const
@@ -286,6 +663,12 @@ void ARavenGameMode::GetLivingSurvivors(TArray<ASurvivor*>& OutSurvivors) const
 
 void ARavenGameMode::HandleSurvivorFinished(ASurvivor* Survivor, bool bEscaped)
 {
+    // A survivor from an earlier mission finishing after the next one started doesn't count
+    if (Survivor == nullptr || !CountedSurvivors.Contains(Survivor))
+    {
+        return;
+    }
+
     if (bEscaped)
     {
         SurvivorsSaved++;
@@ -307,6 +690,16 @@ void ARavenGameMode::HandleSurvivorFinished(ASurvivor* Survivor, bool bEscaped)
 
 void ARavenGameMode::HandleSurvivorFreed(ASurvivor* Survivor)
 {
+    // Escort waves start with the first survivor freed. The waypoint to the exit shows from now on.
+    if (EndRule == EMissionEndRule::EscortSurvivors && Survivor && !bObjectiveWon && !bPlayerLost)
+    {
+        if (CurrentWaveIndex < 0)
+        {
+            StartWaves();
+        }
+        BroadcastObjective();
+    }
+
     if (!bAmbushSurvivors || Survivor == nullptr)
     {
         return;
@@ -338,7 +731,8 @@ void ARavenGameMode::SpawnAmbush(TWeakObjectPtr<ASurvivor> SurvivorPtr)
     ASurvivor* Survivor = SurvivorPtr.Get();
 
     // Already escaped, already dead, or the level is over
-    if (Survivor == nullptr || Survivor->GetSurvivorState() != ESurvivorState::Fleeing || bObjectiveWon || bPlayerLost)
+    const bool bRunning = Survivor && (Survivor->GetSurvivorState() == ESurvivorState::Fleeing || Survivor->GetSurvivorState() == ESurvivorState::Following);
+    if (!bRunning || bObjectiveWon || bPlayerLost)
     {
         return;
     }
@@ -424,6 +818,13 @@ void ARavenGameMode::SpawnAmbush(TWeakObjectPtr<ASurvivor> SurvivorPtr)
 
 FText ARavenGameMode::GetObjectiveText() const
 {
+    if (bAwaitingNextArea && NextMission)
+    {
+        FFormatNamedArguments NextArgs;
+        NextArgs.Add(TEXT("Mission"), NextMission->DisplayName);
+        return FText::Format(ObjectiveNextAreaFormat, NextArgs);
+    }
+
     FFormatNamedArguments Args;
     Args.Add(TEXT("Remaining"), FMath::Max(LivingTargets, 0));
     Args.Add(TEXT("Saved"), SurvivorsSaved);
@@ -451,6 +852,28 @@ FText ARavenGameMode::GetObjectiveText() const
     case EMissionEndRule::DefendShelter:
         return GetDefendObjectiveText();
 
+    case EMissionEndRule::ReachExit:
+        return ObjectiveExitFormat;
+
+    case EMissionEndRule::EscortSurvivors:
+    {
+        FText Escort = FText::Format(ObjectiveEscortFormat, Args);
+        if (SurvivorsLost > 0)
+        {
+            Escort = FText::Format(NSLOCTEXT("Objective", "EscortWithLost", "{0}   {1}"),
+                Escort, FText::Format(ObjectiveLostFormat, Args));
+        }
+        return Escort;
+    }
+
+    case EMissionEndRule::Survive:
+    {
+        const int32 Seconds = GetHoldoutSecondsLeft();
+        FFormatNamedArguments TimeArgs;
+        TimeArgs.Add(TEXT("Time"), FText::FromString(FString::Printf(TEXT("%d:%02d"), Seconds / 60, Seconds % 60)));
+        return FText::Format(ObjectiveHoldoutFormat, TimeArgs);
+    }
+
     case EMissionEndRule::ClearEnemies:
     default:
         return Enemies;
@@ -467,7 +890,8 @@ void ARavenGameMode::CheckObjective()
 
     BroadcastObjective();
 
-    if (bObjectiveWon || bPlayerLost)
+    // Nothing to check while the player walks to the next area
+    if (bObjectiveWon || bPlayerLost || bAwaitingNextArea)
     {
         return;
     }
@@ -493,6 +917,13 @@ void ARavenGameMode::CheckObjective()
         bLose = bSurvivorsFinished && !bEnoughSaved;
         break;
 
+    case EMissionEndRule::EscortSurvivors:
+
+        // Won the moment enough are out. Lost once too few are left alive to make it.
+        bWin = TotalSurvivors > 0 && bEnoughSaved;
+        bLose = TotalSurvivors > 0 && TotalSurvivors - SurvivorsLost < MinSurvivorsSaved;
+        break;
+
     case EMissionEndRule::RescueAndClear:
 
         // A level with no enemies only needs the rescue
@@ -504,6 +935,18 @@ void ARavenGameMode::CheckObjective()
 
         // Losing is handled by HandleShelterDestroyed and player death
         bWin = bWavesFinished;
+        break;
+
+    case EMissionEndRule::ReachExit:
+
+        // Losing is handled by player death
+        bWin = bReachedExit;
+        break;
+
+    case EMissionEndRule::Survive:
+
+        // Losing is handled by player death
+        bWin = bHoldoutDone;
         break;
     }
 
@@ -519,6 +962,25 @@ void ARavenGameMode::CheckObjective()
 
     if (bWin)
     {
+        StopWaves();
+
+        // Escort survivors still with the player are done once the mission is won, so they don't trail into the next area
+        if (EndRule == EMissionEndRule::EscortSurvivors)
+        {
+            TArray<ASurvivor*> Leftover;
+            GetLivingSurvivors(Leftover);
+            for (ASurvivor* Survivor : Leftover)
+            {
+                Survivor->Destroy();
+            }
+        }
+
+        // A mission with another chained after it opens the way to the next instead of ending the level
+        if (HandOffToNextMission())
+        {
+            return;
+        }
+
         bObjectiveWon = true;
         ShowWinScreen();
     }
@@ -606,6 +1068,12 @@ void ARavenGameMode::HandlePlayerDeath(float Ratio)
 
     bPlayerLost = true;
     UE_LOG(LogTemp, Log, TEXT("RavenGameMode: Player died. Health ratio %f."), Ratio);
+
+    // The holdout clock stops where the player fell
+    GetWorldTimerManager().PauseTimer(HoldoutTimerHandle);
+    GetWorldTimerManager().ClearTimer(HoldoutTickHandle);
+    BroadcastObjective();
+
     ShowLoseScreen();
 }
 
@@ -666,10 +1134,14 @@ void ARavenGameMode::StartDefend()
     bWavesFinished = false;
     WaveEnemies.Reset();
 
+    // In a chain, the shelter in this mission's area
     for (TActorIterator<AShelter> It(World); It; ++It)
     {
-        Shelter = *It;
-        break;
+        if (IsInCurrentArea(*It))
+        {
+            Shelter = *It;
+            break;
+        }
     }
     if (Shelter == nullptr)
     {
@@ -685,16 +1157,8 @@ void ARavenGameMode::StartDefend()
         ShelterHealth->OnHeal.AddDynamic(this, &ARavenGameMode::HandleShelterHealthChanged);
     }
 
-    AMissionMarker::FindMarkers(this, EnemySpawnTag, SpawnPoints);
-    if (SpawnPoints.Num() == 0)
+    if (!FindWaveSpawnPoints())
     {
-        UE_LOG(LogTemp, Warning, TEXT("RavenGameMode: No markers with %s. Set Enemy Spawn Tag on the game mode and place markers. No waves will spawn."), *EnemySpawnTag.ToString());
-        return;
-    }
-
-    if (DefendWaves.Num() == 0)
-    {
-        UE_LOG(LogTemp, Warning, TEXT("RavenGameMode: DefendWaves is empty. Add waves on the game mode Blueprint."));
         return;
     }
 
@@ -710,6 +1174,89 @@ void ARavenGameMode::StartDefend()
         Shelter->OnStageBuilt.AddDynamic(this, &ARavenGameMode::HandleShelterStageBuilt);
         UE_LOG(LogTemp, Log, TEXT("RavenGameMode: Waiting for the player to start the shelter."));
     }
+}
+
+bool ARavenGameMode::FindWaveSpawnPoints()
+{
+    AMissionMarker::FindMarkers(this, EnemySpawnTag, SpawnPoints);
+
+    // In a chain, waves only come from this mission's area
+    SpawnPoints.RemoveAll([this](const AMissionMarker* Marker) { return !IsInCurrentArea(Marker); });
+    if (SpawnPoints.Num() == 0)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RavenGameMode: No markers with %s. Set Enemy Spawn Tag on the game mode and place markers. No waves will spawn."), *EnemySpawnTag.ToString());
+        return false;
+    }
+
+    if (DefendWaves.Num() == 0)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RavenGameMode: DefendWaves is empty. Add waves on the game mode Blueprint."));
+        return false;
+    }
+    return true;
+}
+
+void ARavenGameMode::StopWaves()
+{
+    GetWorldTimerManager().ClearTimer(WaveTimerHandle);
+    GetWorldTimerManager().ClearTimer(SpawnTimerHandle);
+    GetWorldTimerManager().ClearTimer(CountdownTimerHandle);
+    WaveSpawnsRemaining = 0;
+    bWaveActive = false;
+}
+
+void ARavenGameMode::StartHoldout()
+{
+    bHoldoutDone = false;
+    GetWorldTimerManager().SetTimer(HoldoutTimerHandle, this, &ARavenGameMode::HandleHoldoutFinished, HoldoutSeconds, false);
+    GetWorldTimerManager().SetTimer(HoldoutTickHandle, this, &ARavenGameMode::BroadcastObjective, 1.0f, true);
+    UE_LOG(LogTemp, Log, TEXT("RavenGameMode: Timed Holdout for %.0f seconds."), HoldoutSeconds);
+
+    StartWaves();
+}
+
+void ARavenGameMode::StartWaves()
+{
+    CurrentWaveIndex = -1;
+    WaveSpawnsRemaining = 0;
+    bWaveActive = false;
+    bWavesFinished = false;
+    WaveEnemies.Reset();
+
+    // Waves are optional here. Without them the level's own spawners keep the pressure on.
+    if (DefendWaves.Num() > 0 && FindWaveSpawnPoints())
+    {
+        UE_LOG(LogTemp, Log, TEXT("RavenGameMode: Waves: %d, spawn points: %d."), DefendWaves.Num(), SpawnPoints.Num());
+        QueueWave(0);
+    }
+}
+
+void ARavenGameMode::HandleHoldoutFinished()
+{
+    GetWorldTimerManager().ClearTimer(HoldoutTickHandle);
+    if (bObjectiveWon || bPlayerLost || bAwaitingNextArea || EndRule != EMissionEndRule::Survive)
+    {
+        return;
+    }
+
+    UE_LOG(LogTemp, Log, TEXT("RavenGameMode: Held out for %.0f seconds."), HoldoutSeconds);
+    bHoldoutDone = true;
+    StopWaves();
+    CheckObjective();
+}
+
+int32 ARavenGameMode::GetHoldoutSecondsLeft() const
+{
+    if (EndRule != EMissionEndRule::Survive)
+    {
+        return 0;
+    }
+    // Paused when the player died, gone once it ran out
+    if (!GetWorldTimerManager().TimerExists(HoldoutTimerHandle))
+    {
+        return bHoldoutDone ? 0 : FMath::CeilToInt(HoldoutSeconds);
+    }
+    return FMath::Max(FMath::CeilToInt(GetWorldTimerManager().GetTimerRemaining(HoldoutTimerHandle)), 0);
 }
 
 void ARavenGameMode::QueueWave(int32 WaveIndex)
@@ -786,7 +1333,7 @@ void ARavenGameMode::SpawnWaveEnemy()
     }
 
     // A random marker far enough from the player. If every marker is too close, the farthest one.
-    const APawn* Player = UGameplayStatics::GetPlayerPawn(this, 0);
+    APawn* Player = UGameplayStatics::GetPlayerPawn(this, 0);
     const float MinDistanceSq = FMath::Square(MinSpawnDistanceFromPlayer);
     TArray<AActor*, TInlineAllocator<16>> FarEnough;
     AActor* Farthest = nullptr;
@@ -807,6 +1354,31 @@ void ARavenGameMode::SpawnWaveEnemy()
         {
             FarthestDistanceSq = DistanceSq;
             Farthest = Point;
+        }
+    }
+
+    // Behind the player means nearer this mission's start than they are
+    if (bSpawnWavesBehindPlayer && Player && FarEnough.Num() > 0)
+    {
+        FVector Start = Player->GetActorLocation();
+        if (Generator)
+        {
+            Start = Generator->GetAreaStartLocation(CurrentArea);
+        }
+        else if (const AActor* PlayerStart = FindPlayerStart(nullptr))
+        {
+            Start = PlayerStart->GetActorLocation();
+        }
+
+        const float PlayerFromStartSq = FVector::DistSquared(Player->GetActorLocation(), Start);
+        const TArray<AActor*> Behind = FarEnough.FilterByPredicate([&](const AActor* Point)
+            {
+                return FVector::DistSquared(Point->GetActorLocation(), Start) < PlayerFromStartSq;
+            });
+        if (Behind.Num() > 0)
+        {
+            FarEnough.Reset();
+            FarEnough.Append(Behind);
         }
     }
 
@@ -834,7 +1406,9 @@ void ARavenGameMode::SpawnWaveEnemy()
         Location.Z += EnemyDefaults->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
     }
 
-    const FRotator Facing(0.0f, Shelter ? (Shelter->GetActorLocation() - Location).Rotation().Yaw : 0.0f, 0.0f);
+    // Wave enemies go after the shelter, or the player when there is none
+    AActor* Target = Shelter ? Cast<AActor>(Shelter) : Cast<AActor>(Player);
+    const FRotator Facing(0.0f, Target ? (Target->GetActorLocation() - Location).Rotation().Yaw : 0.0f, 0.0f);
 
     FActorSpawnParameters Params;
     Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
@@ -854,8 +1428,8 @@ void ARavenGameMode::SpawnWaveEnemy()
 
     if (ABaseEnemyController* EnemyAI = Cast<ABaseEnemyController>(Enemy->GetController()))
     {
-        // Go after the shelter, and come back to it after fighting the player
-        EnemyAI->SetForcedTarget(Shelter, true);
+        // Come back to the shelter after fighting the player
+        EnemyAI->SetForcedTarget(Target, Shelter != nullptr);
     }
     else
     {
@@ -917,7 +1491,7 @@ void ARavenGameMode::CheckWaveCleared()
     else
     {
         bWavesFinished = true;
-        UE_LOG(LogTemp, Log, TEXT("RavenGameMode: Every wave cleared. Shelter established."));
+        UE_LOG(LogTemp, Log, TEXT("RavenGameMode: Every wave cleared.%s"), Shelter ? TEXT(" Shelter established.") : TEXT(""));
         CheckObjective();
     }
 }

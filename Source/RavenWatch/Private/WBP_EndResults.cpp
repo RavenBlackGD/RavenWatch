@@ -14,6 +14,9 @@ void UWBP_EndResults::NativeConstruct()
 {
 	Super::NativeConstruct();
 
+	// The game mode gives this widget keyboard focus when the mission ends, which needs it to be focusable
+	SetIsFocusable(true);
+
 	GameInstance = Cast<UCodeGameInstance>(GetGameInstance());
 	if (!GameInstance)
 	{

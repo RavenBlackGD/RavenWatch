@@ -13,6 +13,9 @@ void UWBP_LevelSelect::NativeConstruct()
 {
 	Super::NativeConstruct();
 
+	// The Mission Selector gives this widget keyboard focus, which needs it to be focusable
+	SetIsFocusable(true);
+
 	if (Level1Button)
 	{
 		Level1Button->WidgetClickResponceEvent.AddUniqueDynamic(this, &UWBP_LevelSelect::OnLevel1Clicked);

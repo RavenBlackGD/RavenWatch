@@ -97,6 +97,17 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Missions")
 	UMissionDefinition* GetCurrentMission() const { return CurrentMission; }
 
+	// The generator records each level's seed here, so Replay can build the same map again
+	void SetLastLevelSeed(int32 Seed) { LastLevelSeed = Seed; }
+
+	// The seed Replay asked for, or 0. The generator takes it once, so only the replay uses it.
+	int32 TakeReplaySeed()
+	{
+		const int32 Seed = ReplaySeed;
+		ReplaySeed = 0;
+		return Seed;
+	}
+
 	// Console test, for example: LoadMissionByName DA_Mission_ClearTest
 	UFUNCTION(Exec)
 	void LoadMissionByName(const FString& AssetName);
@@ -220,6 +231,13 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMissionDefinition> CurrentMission;
+
+
+	// Seed of the last generated level. 0 after a hand-made level or a new session.
+	int32 LastLevelSeed = 0;
+
+	// Set by Replay, taken by the next generated level
+	int32 ReplaySeed = 0;
 
 	static const FString SaveSlotName;
 	static const int32 SaveUserIndex;

@@ -156,6 +156,8 @@ void UCodeGameInstance::ResetSession()
 	SessionData.Reset();
 	CurrentLevelIndex = SessionData.CurrentLevelIndex;
 	CurrentMission = nullptr;
+	LastLevelSeed = 0;
+	ReplaySeed = 0;
 }
 
 bool UCodeGameInstance::IsSessionActive() const
@@ -220,6 +222,7 @@ void UCodeGameInstance::LoadLevelSafe(int32 Index)
 	SessionData.CurrentLevelIndex = CurrentLevelIndex;
 	SessionData.bSessionActive = true;
 	CurrentMission = nullptr;
+	LastLevelSeed = 0;
 
 	TravelToLevel(GameLevels[Index].ToString());
 }
@@ -295,7 +298,10 @@ bool UCodeGameInstance::SaveAndQuit()
 
 void UCodeGameInstance::ReplayCurrentLevel()
 {
-	// A mission replays through LoadMission so its game mode comes along. With no Fixed Seed it builds a new layout.
+	// The same map again: the next generated level uses the last one's seed. 0 on hand-made levels changes nothing.
+	ReplaySeed = LastLevelSeed;
+
+	// A mission replays through LoadMission so its game mode comes along
 	if (CurrentMission)
 	{
 		LoadMission(CurrentMission);

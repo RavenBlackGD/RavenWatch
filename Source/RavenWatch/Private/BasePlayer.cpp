@@ -924,13 +924,10 @@ void ABasePlayer::EndInteract()
 {
 	GetWorldTimerManager().ClearTimer(InteractionCheckTimerHandle);
 
+	// Letting go of the key with nothing in view is normal, so there is nothing to report
 	if (IsValid(TargetInteractable.GetObject()))
 	{
 		TargetInteractable->EndInteract();
-	}
-	else
-	{
-		UE_LOG(LogTemp, Warning, TEXT("BasePlayer: EndInteract called but TargetInteractable was invalid."));
 	}
 }
 

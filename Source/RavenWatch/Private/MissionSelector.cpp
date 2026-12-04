@@ -49,14 +49,11 @@ void AMissionSelector::EndFocus()
 
 void AMissionSelector::BeginInteract()
 {
-	UE_LOG(LogTemp, Warning, TEXT("BeginInteract called on MissionSelector"));
+	// Nothing to do. The selector opens in Interact().
 }
 
 void AMissionSelector::EndInteract()
-{
-	UE_LOG(LogTemp, Warning, TEXT("EndInteract called on MissionSelector"));
-}
-
+{}
 void AMissionSelector::Interact()
 {
 	if (!LevelSelectClass)

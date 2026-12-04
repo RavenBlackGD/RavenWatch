@@ -206,20 +206,12 @@ struct FMissionSpawnRule
     bool bRandomYaw = false;
 };
 
-// Everything the generator needs to build one level.
-// The generator has a copy for testing in the shell, and each mission's game mode has its own.
+// How to build one mission's area of a level. Each Level Preset holds one.
+// A chained mission's area is built from its own preset and joined onto the area before it.
 USTRUCT(BlueprintType)
 struct FLevelGenSettings
 {
     GENERATED_BODY()
-
-    // The chunk set to build from
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = General)
-    TObjectPtr<ULevelChunkCatalog> Catalog = nullptr;
-
-    // 0 picks a new seed every run
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = General)
-    int32 Seed = 0;
 
     // The shape of level to build
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = General)
@@ -287,13 +279,25 @@ struct FLevelGenSettings
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Variety)
     bool bAvoidSameNeighbour = true;
 
-    // Fill empty cells with Filler chunks and ring the map with Border chunks
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Variety)
-    bool bAddFillerAndBorder = true;
-
     // Actors placed on chunk markers once the chunks load, before the mission starts
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Spawns)
     TArray<FMissionSpawnRule> SpawnRules;
+
+};
+
+// Settings for the whole map, shared by every area on it. They live on the level generator.
+USTRUCT(BlueprintType)
+struct FMapGenSettings
+{
+    GENERATED_BODY()
+
+    // The chunk set every area is built from
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Chunks)
+    TObjectPtr<ULevelChunkCatalog> Catalog = nullptr;
+
+    // Fill empty cells with Filler chunks and ring the map with Border chunks
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Chunks)
+    bool bAddFillerAndBorder = true;
 
     // Fresh layouts to try if one can't be filled with chunks
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Loading, meta = (ClampMin = "1"))
@@ -314,5 +318,13 @@ struct FLevelGenSettings
     // Seconds after the start chunk before the rest start appearing, to get the camera ready
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Reveal, meta = (ClampMin = "0.0", ClampMax = "10.0", EditCondition = "RevealStepTime > 0", EditConditionHides))
     float RevealStartDelay = 3.0f;
+
+    // How far past the outermost chunks the kill volume reaches, in cm
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Margins, meta = (ClampMin = "0.0"))
+    float KillVolumeMargin = 4000.0f;
+
+    // How far past the outermost chunks the navmesh bounds reach, in cm
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Margins, meta = (ClampMin = "0.0"))
+    float NavBoundsMargin = 0.0f;
 
 };

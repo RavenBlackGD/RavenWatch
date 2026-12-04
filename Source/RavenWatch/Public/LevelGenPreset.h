@@ -15,7 +15,7 @@ class RAVENWATCH_API ULevelGenPreset : public UPrimaryDataAsset
 	GENERATED_BODY()
 
 public:
-	// Everything the generator needs to build the level
+	// How to build this mission's area. The chunk catalog and loading settings are on the level generator.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Generation, meta = (ShowOnlyInnerProperties))
 	FLevelGenSettings Settings;
 };
