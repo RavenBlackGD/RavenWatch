@@ -82,7 +82,7 @@ public:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UCanvasPanel> NodeCanvas;
 
-	// Optional center hub Image (e.g., Attack icon) named "HubIconImage"
+	// center hub Image 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UImage> HubIconImage;
 

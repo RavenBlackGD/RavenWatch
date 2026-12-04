@@ -104,7 +104,7 @@ protected:
 	UPROPERTY(meta = (BindWidget))
 	UWBP_ButtonWithText* ApplyWindowButton;
 
-	// Optional second Apply button on the Audio page. Runs the same apply and save.
+	// Apply button on the Audio page. Runs the same apply and save.
 	UPROPERTY(meta = (BindWidgetOptional))
 	UWBP_ButtonWithText* ApplyAudioButton;
 
