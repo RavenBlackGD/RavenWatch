@@ -46,6 +46,14 @@ protected:
     UPROPERTY(meta = (BindWidget))
     TObjectPtr<UTextBlock> NameText;
 
+    // Shows the mission type, with every chained mission's type after it. Name it exactly "TypeText". Can be left out.
+    UPROPERTY(meta = (BindWidgetOptional))
+    TObjectPtr<UTextBlock> TypeText;
+
+    // Goes between mission types on the type line when missions are chained
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Mission)
+    FText ChainSeparator = FText::FromString(TEXT(" \u2192 "));
+
     // Shows the mission's Description. Leave it out for a name-only row.
     UPROPERTY(meta = (BindWidgetOptional))
     TObjectPtr<UTextBlock> DescriptionText;
@@ -57,6 +65,9 @@ protected:
 private:
     UFUNCTION()
     void HandleClicked();
+
+    // Every mission type this mission plays, in chain order, joined by Chain Separator
+    FText BuildTypeText() const;
 
     // The mission this row shows
     UPROPERTY(Transient)

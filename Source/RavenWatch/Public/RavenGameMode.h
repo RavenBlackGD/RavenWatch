@@ -31,7 +31,7 @@ enum class EMissionEndRule : uint8
     RescueSurvivors     UMETA(DisplayName = "Rescue Survivors"),
 
     // Every survivor rescued and every enemy and spawner dead
-    RescueAndClear      UMETA(DisplayName = "Rescue Survivors And Clear Enemies"),
+    RescueAndClear      UMETA(DisplayName = "Rescue and Clear"),
 
     // Survive every wave in DefendWaves while the shelter is built. Lost if the shelter is destroyed.
     DefendShelter       UMETA(DisplayName = "Establish Shelter"),
@@ -163,6 +163,9 @@ public:
 
     // True when no mission can be chained after one played by these rules
     bool EndsChain() const { return bEndsChain; }
+
+    // What wins a mission played by these rules
+    EMissionEndRule GetEndRule() const { return EndRule; }
 
     // Where the HUD's waypoint should point: the next area's start while the player heads there, or the nearest exit zone on a Reach the Exit mission. False when there is no waypoint to show.
     UFUNCTION(BlueprintPure, Category = Objective)

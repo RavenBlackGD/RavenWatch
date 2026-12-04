@@ -27,8 +27,8 @@ protected:
 	UPROPERTY(meta = (BindWidgetOptional))
 	UWBP_ButtonWithText* Level1Button;
 
-	// Binds to a button named exactly "BackButton" in the Widget Designer
-	UPROPERTY(meta = (BindWidget))
+	// Binds to a button named exactly "HubButton" in the Widget Designer. Optional, the mission list replaces it.
+	UPROPERTY(meta = (BindWidgetOptional))
 	UWBP_ButtonWithText* HubButton;
 
 	UPROPERTY(meta = (BindWidget))
