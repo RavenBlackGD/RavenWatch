@@ -12,6 +12,9 @@
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
 #include "RavenSaveGame.h"
+#include "MissionDefinition.h"
+#include "RavenGameMode.h"
+#include "Engine/AssetManager.h"
 #include "Misc/Paths.h"
 #include "Misc/ConfigCacheIni.h"
 #include "HAL/IConsoleManager.h"
@@ -152,6 +155,9 @@ void UCodeGameInstance::ResetSession()
 {
 	SessionData.Reset();
 	CurrentLevelIndex = SessionData.CurrentLevelIndex;
+	CurrentMission = nullptr;
+	LastLevelSeed = 0;
+	ReplaySeed = 0;
 }
 
 bool UCodeGameInstance::IsSessionActive() const
@@ -159,7 +165,7 @@ bool UCodeGameInstance::IsSessionActive() const
 	return SessionData.bSessionActive;
 }
 
-void UCodeGameInstance::TravelToLevel(const FString& LevelName)
+void UCodeGameInstance::TravelToLevel(const FString& LevelName, bool bCaptureItems)
 {
 	UWorld* World = GetWorld();
 	if (!World || LevelName.IsEmpty())
@@ -170,9 +176,13 @@ void UCodeGameInstance::TravelToLevel(const FString& LevelName)
 
 	if (APlayerController* PC = World->GetFirstPlayerController())
 	{
-		if (ABasePlayer* Player = Cast<ABasePlayer>(PC->GetPawn()))
+		// Skipping this keeps the items saved on the last trip, so the next level gets those back
+		if (bCaptureItems)
 		{
-			CapturePlayerSession(Player);
+			if (ABasePlayer* Player = Cast<ABasePlayer>(PC->GetPawn()))
+			{
+				CapturePlayerSession(Player);
+			}
 		}
 
 		FInputModeGameOnly InputMode;
@@ -215,8 +225,50 @@ void UCodeGameInstance::LoadLevelSafe(int32 Index)
 	CurrentLevelIndex = Index;
 	SessionData.CurrentLevelIndex = CurrentLevelIndex;
 	SessionData.bSessionActive = true;
+	CurrentMission = nullptr;
+	LastLevelSeed = 0;
 
 	TravelToLevel(GameLevels[Index].ToString());
+}
+
+void UCodeGameInstance::LoadMission(UMissionDefinition* Mission, bool bKeepCurrentItems)
+{
+	if (Mission == nullptr)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("UCodeGameInstance: LoadMission was given no mission."));
+		return;
+	}
+
+	if (Mission->GameMode.IsNull() || MissionShellMap.IsNull())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("UCodeGameInstance: Mission %s needs a Game Mode, and the game instance needs a Mission Shell Map."), *Mission->GetName());
+		return;
+	}
+
+	CurrentMission = Mission;
+	SessionData.bSessionActive = true;
+
+	// The shell map, told which game mode to run
+	const FString Url = FString::Printf(TEXT("%s?game=%s"),
+		*MissionShellMap.ToSoftObjectPath().GetLongPackageName(),
+		*Mission->GameMode.ToSoftObjectPath().ToString());
+
+	UE_LOG(LogTemp, Log, TEXT("UCodeGameInstance: Loading mission %s: %s"), *Mission->GetName(), *Url);
+	TravelToLevel(Url, bKeepCurrentItems);
+}
+
+void UCodeGameInstance::LoadMissionByName(const FString& AssetName)
+{
+	// Missions are found by the Asset Manager, by asset name, like DA_Mission_ClearTest
+	const FPrimaryAssetId Id(TEXT("MissionDefinition"), FName(*AssetName));
+	UMissionDefinition* Mission = Cast<UMissionDefinition>(UAssetManager::Get().GetPrimaryAssetPath(Id).TryLoad());
+	if (Mission == nullptr)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("UCodeGameInstance: No mission named %s in the Missions folder."), *AssetName);
+		return;
+	}
+
+	LoadMission(Mission);
 }
 
 void UCodeGameInstance::QuitToMenu()
@@ -248,14 +300,40 @@ bool UCodeGameInstance::SaveAndQuit()
 	return true;
 }
 
-void UCodeGameInstance::ReplayCurrentLevel()
+void UCodeGameInstance::ReplayCurrentLevel(bool bKeepCurrentItems)
 {
+	// The same map again: the next generated level uses the last one's seed. 0 on hand-made levels changes nothing.
+	ReplaySeed = LastLevelSeed;
+
+	// A mission replays through LoadMission so its game mode comes along
+	if (CurrentMission)
+	{
+		LoadMission(CurrentMission, bKeepCurrentItems);
+		return;
+	}
+
 	if (UWorld* World = GetWorld())
 	{
 		FString MapName = World->GetMapName();
 		MapName.RemoveFromStart(World->StreamingLevelsPrefix);
-		TravelToLevel(MapName);
+		TravelToLevel(MapName, bKeepCurrentItems);
 	}
+}
+
+void UCodeGameInstance::ReturnToHub(bool bKeepCurrentItems)
+{
+	if (HubMap.IsNull())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("UCodeGameInstance: Hub Map is empty. Set it on the game instance Blueprint."));
+		return;
+	}
+
+	// The run carries on, so the session stays. Only the mission is over.
+	CurrentMission = nullptr;
+	LastLevelSeed = 0;
+	ReplaySeed = 0;
+
+	TravelToLevel(HubMap.ToSoftObjectPath().GetLongPackageName(), bKeepCurrentItems);
 }
 
 bool UCodeGameInstance::SaveSession()

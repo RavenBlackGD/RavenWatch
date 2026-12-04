@@ -19,6 +19,9 @@ void UWBP_Settings::NativeConstruct()
 {
 	Super::NativeConstruct();
 
+	// The main and pause menus give this widget keyboard focus, which needs it to be focusable
+	SetIsFocusable(true);
+
 	bHasUnsavedChanges = false;
 	bUnsavedWarningActive = false;
 	PopupTimeRemaining = 0.0f;

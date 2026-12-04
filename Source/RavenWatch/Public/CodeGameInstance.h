@@ -11,6 +11,7 @@ class UAttributeSetBase;
 class ABasePlayer;
 class USoundMix;
 class USoundClass;
+class UMissionDefinition;
 
 USTRUCT(BlueprintType)
 struct FSessionAttributeValue
@@ -83,6 +84,42 @@ public:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Session")
 	FGameSessionData SessionData;
+
+	// The empty map every generated mission loads into, like ProcLevel_Shell
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Missions")
+	TSoftObjectPtr<UWorld> MissionShellMap;
+
+	// The player's base, where Return to Hub goes, like HubLevel
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Levels")
+	TSoftObjectPtr<UWorld> HubMap;
+
+	// On: items found on a failed mission are kept. Off: a failed mission goes back to what the player had when it started.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Session")
+	bool bKeepItemsOnFailedMission = false;
+
+	// Loads the shell map with this mission's game mode. The level generator reads the mission from here.
+	// Off leaves the items as they were when the current level was entered.
+	UFUNCTION(BlueprintCallable, Category = "Missions")
+	void LoadMission(UMissionDefinition* Mission, bool bKeepCurrentItems = true);
+
+	// The mission being played, or none on hand-made levels
+	UFUNCTION(BlueprintPure, Category = "Missions")
+	UMissionDefinition* GetCurrentMission() const { return CurrentMission; }
+
+	// The generator records each level's seed here, so Replay can build the same map again
+	void SetLastLevelSeed(int32 Seed) { LastLevelSeed = Seed; }
+
+	// The seed Replay asked for, or 0. The generator takes it once, so only the replay uses it.
+	int32 TakeReplaySeed()
+	{
+		const int32 Seed = ReplaySeed;
+		ReplaySeed = 0;
+		return Seed;
+	}
+
+	// Console test, for example: LoadMissionByName DA_Mission_ClearTest
+	UFUNCTION(Exec)
+	void LoadMissionByName(const FString& AssetName);
 
 	// Audio settings. 0 to 100 to match the settings sliders.
 	// These live outside SessionData so ResetSession() does not touch them.
@@ -171,7 +208,11 @@ public:
 	bool SaveAndQuit();
 
 	UFUNCTION(BlueprintCallable, Category = "Game Flow")
-	void ReplayCurrentLevel();
+	void ReplayCurrentLevel(bool bKeepCurrentItems = true);
+
+	// Back to the Hub without ending the run. Off leaves the items as they were when the level was entered.
+	UFUNCTION(BlueprintCallable, Category = "Game Flow")
+	void ReturnToHub(bool bKeepCurrentItems = true);
 
 	UFUNCTION(BlueprintCallable, Category = "Save")
 	bool SaveSession();
@@ -193,12 +234,24 @@ public:
 private:
 	bool CapturePlayerSession(ABasePlayer* Player);
 
-	void TravelToLevel(const FString& LevelName);
+	// Off travels without saving the player's items, so the ones saved on the last trip come back
+	void TravelToLevel(const FString& LevelName, bool bCaptureItems = true);
 
 	void HandlePostLoadMap(UWorld* LoadedWorld);
 
 	FDelegateHandle PostLoadMapHandle;
 	TWeakObjectPtr<UWorld> MixPushedWorld;
+
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMissionDefinition> CurrentMission;
+
+
+	// Seed of the last generated level. 0 after a hand-made level or a new session.
+	int32 LastLevelSeed = 0;
+
+	// Set by Replay, taken by the next generated level
+	int32 ReplaySeed = 0;
 
 	static const FString SaveSlotName;
 	static const int32 SaveUserIndex;

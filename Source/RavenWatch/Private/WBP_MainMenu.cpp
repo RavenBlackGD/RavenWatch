@@ -12,6 +12,9 @@ void UWBP_MainMenu::NativeConstruct()
 {
 	Super::NativeConstruct();
 
+	// The menu controller gives this widget keyboard focus, which needs it to be focusable
+	SetIsFocusable(true);
+
 	if (PlayGameButton)
 	{
 		PlayGameButton->WidgetClickResponceEvent.AddUniqueDynamic(this, &UWBP_MainMenu::OnPlayGameClicked);

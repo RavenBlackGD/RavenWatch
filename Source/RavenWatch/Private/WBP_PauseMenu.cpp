@@ -14,6 +14,9 @@ void UWBP_PauseMenu::NativeConstruct()
 {
 	Super::NativeConstruct();
 
+	// The player gives this widget keyboard focus when pausing, which needs it to be focusable
+	SetIsFocusable(true);
+
 	if (ResumeButton)
 	{
 		ResumeButton->WidgetClickResponceEvent.AddUniqueDynamic(this, &UWBP_PauseMenu::OnResumeClicked);

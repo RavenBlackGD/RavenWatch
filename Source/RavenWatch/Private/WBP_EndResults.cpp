@@ -14,6 +14,9 @@ void UWBP_EndResults::NativeConstruct()
 {
 	Super::NativeConstruct();
 
+	// The game mode gives this widget keyboard focus when the mission ends, which needs it to be focusable
+	SetIsFocusable(true);
+
 	GameInstance = Cast<UCodeGameInstance>(GetGameInstance());
 	if (!GameInstance)
 	{
@@ -62,6 +65,8 @@ void UWBP_EndResults::NativeDestruct()
 
 void UWBP_EndResults::WinConditionMet()
 {
+	bMissionWon = true;
+
 	if (ResultsSwitch)
 	{
 		ResultsSwitch->SetActiveWidgetIndex(1);
@@ -76,7 +81,7 @@ void UWBP_EndResults::WinConditionMet()
 	{
 		if (UWorld* World = GetWorld())
 		{
-			World->GetTimerManager().SetTimer(TimerHandle_MenuTimer, this, &UWBP_EndResults::LoadMainMenu, TimeToMenu, false);
+			World->GetTimerManager().SetTimer(TimerHandle_MenuTimer, this, &UWBP_EndResults::OnReturnButtonClicked, TimeToMenu, false);
 		}
 	}
 }
@@ -121,8 +126,9 @@ void UWBP_EndResults::OnReplayButtonClicked()
 
 	if (GameInstance)
 	{
-		GameInstance->ReplayCurrentLevel();
+		GameInstance->ReplayCurrentLevel(ShouldKeepItems());
 	}
+
 	else if (APlayerController* PC = GetOwningPlayer())
 	{
 		FString MapName = World->GetMapName();
@@ -135,9 +141,18 @@ void UWBP_EndResults::OnReturnButtonClicked()
 {
 	if (UWorld* World = GetWorld())
 	{
+		World->GetTimerManager().ClearTimer(TimerHandle_MenuTimer);
+
 		if (UCodeGameInstance* GameInst = World->GetGameInstance<UCodeGameInstance>())
 		{
-			GameInst->QuitToMenu();
+			GameInst->ReturnToHub(ShouldKeepItems());
 		}
 	}
+}
+
+bool UWBP_EndResults::ShouldKeepItems() const
+{
+
+	// A win always keeps what the player picked up. A loss only does if the game instance allows it.
+	return bMissionWon || (GameInstance && GameInstance->bKeepItemsOnFailedMission);
 }
