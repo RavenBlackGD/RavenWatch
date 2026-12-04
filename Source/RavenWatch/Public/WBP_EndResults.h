@@ -44,6 +44,10 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Default")
 	TObjectPtr<UCodeGameInstance> GameInstance;
 
+	// Set by WinConditionMet. A lost mission never calls it, so this stays false.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Default")
+	bool bMissionWon = false;
+
 	UFUNCTION(BlueprintCallable, Category = "Default")
 	void WinConditionMet();
 
@@ -59,6 +63,8 @@ private:
 
 	UFUNCTION()
 	void OnReturnButtonClicked();
+
+	bool ShouldKeepItems() const;
 
 	FTimerHandle TimerHandle_MenuTimer;
 };

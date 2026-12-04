@@ -89,9 +89,18 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Missions")
 	TSoftObjectPtr<UWorld> MissionShellMap;
 
+	// The player's base, where Return to Hub goes, like HubLevel
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Levels")
+	TSoftObjectPtr<UWorld> HubMap;
+
+	// On: items found on a failed mission are kept. Off: a failed mission goes back to what the player had when it started.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Session")
+	bool bKeepItemsOnFailedMission = false;
+
 	// Loads the shell map with this mission's game mode. The level generator reads the mission from here.
+	// Off leaves the items as they were when the current level was entered.
 	UFUNCTION(BlueprintCallable, Category = "Missions")
-	void LoadMission(UMissionDefinition* Mission);
+	void LoadMission(UMissionDefinition* Mission, bool bKeepCurrentItems = true);
 
 	// The mission being played, or none on hand-made levels
 	UFUNCTION(BlueprintPure, Category = "Missions")
@@ -199,7 +208,11 @@ public:
 	bool SaveAndQuit();
 
 	UFUNCTION(BlueprintCallable, Category = "Game Flow")
-	void ReplayCurrentLevel();
+	void ReplayCurrentLevel(bool bKeepCurrentItems = true);
+
+	// Back to the Hub without ending the run. Off leaves the items as they were when the level was entered.
+	UFUNCTION(BlueprintCallable, Category = "Game Flow")
+	void ReturnToHub(bool bKeepCurrentItems = true);
 
 	UFUNCTION(BlueprintCallable, Category = "Save")
 	bool SaveSession();
@@ -221,7 +234,8 @@ public:
 private:
 	bool CapturePlayerSession(ABasePlayer* Player);
 
-	void TravelToLevel(const FString& LevelName);
+	// Off travels without saving the player's items, so the ones saved on the last trip come back
+	void TravelToLevel(const FString& LevelName, bool bCaptureItems = true);
 
 	void HandlePostLoadMap(UWorld* LoadedWorld);
 
