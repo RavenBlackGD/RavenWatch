@@ -6,6 +6,7 @@
 #include "GameFramework/Actor.h"
 #include "Tools/ToolAttributeSet.h"
 #include "Tools/PlayerToolInterface.h"
+#include "Tools/ToolUpgradeTreeComponent.h"
 #include "PlayerToolBase.generated.h"
 
 USTRUCT(BlueprintType)
@@ -133,5 +134,8 @@ protected:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Player Tool", meta = (AllowPrivateAccess = "true"))
 	FPlayerToolData ToolData;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Player Tool|Upgrade Tree")
+	TObjectPtr<UToolUpgradeTreeComponent> UpgradeTreeComponent = nullptr;
 
 };
