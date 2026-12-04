@@ -38,7 +38,10 @@ void UWBP_Settings::NativeConstruct()
 		SaveStatusSwitcher->SetActiveWidgetIndex(0);
 		SaveStatusSwitcher->SetVisibility(ESlateVisibility::Collapsed);
 	}
-
+	if (AllButton)
+	{
+		AllButton->WidgetClickResponceEvent.AddUniqueDynamic(this, &UWBP_Settings::OnAllClicked);
+	}
 	if (ControlsButton)
 	{
 		ControlsButton->WidgetClickResponceEvent.AddUniqueDynamic(this, &UWBP_Settings::OnControlsClicked);
@@ -178,6 +181,13 @@ void UWBP_Settings::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 	}
 }
 
+void UWBP_Settings::OnAllClicked()
+{
+	if (SettingsSwitcher)
+	{
+		SettingsSwitcher->SetActiveWidgetIndex(0);
+	}
+}
 void UWBP_Settings::OnControlsClicked()
 {
 	if (SettingsSwitcher)

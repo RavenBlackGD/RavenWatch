@@ -5,6 +5,8 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "Components/WidgetSwitcher.h"
+#include "Engine/DataAsset.h"
+#include "InputCoreTypes.h"
 #include "WBP_Settings.generated.h"
 
 class UWBP_ButtonWithText;
@@ -12,6 +14,7 @@ class USlider;
 class UComboBoxString;
 class UCheckBox;
 class UTextBlock;
+class UTexture2D;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnSettingsClosedSignature);
 
@@ -43,6 +46,16 @@ struct FPendingGraphicsSettings
 /**
  *
  */
+UCLASS(BlueprintType)
+class RAVENWATCH_API UKeyIconSet : public UDataAsset
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Icons")
+	TMap<FKey, TObjectPtr<UTexture2D>> Icons;
+};
+
 UCLASS()
 class RAVENWATCH_API UWBP_Settings : public UUserWidget
 {
@@ -62,6 +75,9 @@ protected:
 
 	UPROPERTY(meta = (BindWidget))
 	UWBP_ButtonWithText* ControlsButton;
+
+	UPROPERTY(meta = (BindWidget))
+	UWBP_ButtonWithText* AllButton;
 
 	UPROPERTY(meta = (BindWidget))
 	UWBP_ButtonWithText* GraphicsButton;
@@ -140,6 +156,9 @@ protected:
 	// How long the Saved / Unsaved popups stay visible.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "UI Feedback")
 	float PopupDuration = 1.5f;
+
+	UFUNCTION()
+	void OnAllClicked();
 
 	UFUNCTION()
 	void OnControlsClicked();

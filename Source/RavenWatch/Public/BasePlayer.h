@@ -14,6 +14,7 @@
 class UInputMappingContext;
 class UInputAction;
 class UWBP_PauseMenu;
+class UWBP_SkillTreeWidget;
 class UEquipmentComponent;
 class UAttributeSystem;
 class UAttributeEffectComponent;
@@ -112,6 +113,10 @@ protected:
 	// I - open or close the inventory
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
 	UInputAction* ActionInventory;
+
+	// Open Skill Tree
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+	UInputAction* ActionSkillTree;
 
 	// Spring arm holds the camera behind the player
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = Camera)
@@ -220,6 +225,14 @@ protected:
 	UPROPERTY()
 	TObjectPtr<UUserWidget> InventoryWidget;
 
+	// Skill tree instance
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = HUD)
+	TSubclassOf<UWBP_SkillTreeWidget> SkillTreeClass;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = HUD)
+	UWBP_SkillTreeWidget* SkillTreeWidget;
+
 	UPROPERTY()
 	FTimerHandle InteractionCheckTimerHandle;
 
@@ -269,6 +282,8 @@ protected:
 
 	// Escape - pause the game
 	void InputPauseGame();
+
+	void InputSkillTreeToggle();
 
 	// I - Open inventory
 	UFUNCTION(BlueprintCallable, Category = "Inventory")
@@ -365,6 +380,8 @@ public:
 	void StopInteract(const FInputActionValue& Value);
 
 	void ToggleInventory(const FInputActionValue& Value);
+
+	void SkillTreeTogle(const FInputActionValue& Value);
 
 	// Health, speed, or mana. False leaves the pickup on the ground.
 	bool ApplyPotion(EPotionEffect Effect, float Amount, float Duration);

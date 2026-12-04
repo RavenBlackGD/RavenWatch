@@ -4,6 +4,8 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "Engine/DataTable.h"
+#include "Engine/Texture2D.h"
 #include "Tools/ToolAttributeSet.h"
 #include "Tools/PlayerToolInterface.h"
 #include "PlayerToolBase.generated.h"
@@ -95,8 +97,8 @@ UCLASS(Abstract, Blueprintable)
 class RAVENWATCH_API APlayerToolBase : public AActor, public IPlayerToolInterface
 {
 	GENERATED_BODY()
-	
-public:	
+
+public:
 	// Sets default values for this actor's properties
 	APlayerToolBase();
 
@@ -124,6 +126,23 @@ public:
 	// Could be expanded to support more abilities in the future
 	virtual void ActivateAbility(int32 AbilityIndex) override;
 
+	// skill tree shown when this tool is equipped
+	virtual UDataTable* GetSkillTreeDataTable() const override { return SkillTreeDataTable; }
+	virtual TSoftObjectPtr<UTexture2D> GetSkillTreeHubIcon() const override { return SkillTreeHubIcon; }
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Skill Tree")
+	TObjectPtr<UDataTable> SkillTreeDataTable;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Skill Tree")
+	TSoftObjectPtr<UTexture2D> SkillTreeHubIcon;
+
+	// unspent skill points for this tool
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Skill Tree")
+	int32 SkillPoints = 5;
+
+	// skills already unlocked on this tool
+	UPROPERTY(BlueprintReadOnly, Category = "Skill Tree")
+	TSet<FName> UnlockedSkillIDs;
 
 protected:
 	// Called when the game starts or when spawned
