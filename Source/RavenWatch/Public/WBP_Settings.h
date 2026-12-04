@@ -46,16 +46,6 @@ struct FPendingGraphicsSettings
 /**
  *
  */
-UCLASS(BlueprintType)
-class RAVENWATCH_API UKeyIconSet : public UDataAsset
-{
-	GENERATED_BODY()
-
-public:
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Icons")
-	TMap<FKey, TObjectPtr<UTexture2D>> Icons;
-};
-
 UCLASS()
 class RAVENWATCH_API UWBP_Settings : public UUserWidget
 {

@@ -1,5 +1,5 @@
 #include "WBP_KeyBindWidget.h"
-#include "WBP_Settings.h"
+#include "KeyUISet.h"
 #include "Components/InputKeySelector.h"
 #include "Components/Image.h"
 #include "Engine/LocalPlayer.h"

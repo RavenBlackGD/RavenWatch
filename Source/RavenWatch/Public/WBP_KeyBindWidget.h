@@ -8,9 +8,10 @@
 class UInputKeySelector;
 class UImage;
 class UInputMappingContext;
-class UKeyIconSet;
+class UKeyUISet;
 class UEnhancedInputUserSettings;
 
+// A single remappable key box
 UCLASS()
 class RAVENWATCH_API UWBP_KeyBindWidget : public UUserWidget
 {
@@ -34,7 +35,7 @@ protected:
 	TObjectPtr<UInputMappingContext> MappingContext;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Key Binding")
-	TObjectPtr<UKeyIconSet> IconSet;
+	TObjectPtr<UKeyUISet> IconSet;
 
 private:
 	UEnhancedInputUserSettings* GetInputSettings() const;
