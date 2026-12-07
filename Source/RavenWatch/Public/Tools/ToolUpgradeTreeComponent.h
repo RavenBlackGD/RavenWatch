@@ -16,6 +16,26 @@ enum class EToolUpgradeType : uint8
 	Capstone
 };
 
+UENUM(BlueprintType)
+enum class EToolUpgradeGroup : uint8
+{
+	None,
+	AbilityOneCapstone,
+	AbilityTwoCapstone
+};
+
+enum class EToolUpgradeOperationResult : uint8
+{
+	Success,
+	NotFound,
+	AlreadyUnlocked,
+	PrerequisitesNotMet,
+	InsufficientCurrency,
+	NotUnlocked,
+	ConflictsWithActiveUpgrade,
+	NotToggleable
+};
+
 struct FToolUpgradeNodeConstructorData
 {
 	FName UpgradeName;
@@ -23,6 +43,7 @@ struct FToolUpgradeNodeConstructorData
 	TObjectPtr<UTexture2D> UpgradeIcon = nullptr;
 	FGuid UpgradeID;
 	EToolUpgradeType UpgradeType = EToolUpgradeType::Minor;
+	EToolUpgradeGroup UpgradeGroup = EToolUpgradeGroup::None;
 	int32 UpgradeCost = 0;
 	TArray<FAttributeModifier> UpgradeModifiers;
 	bool bIsToggleable = false;
@@ -64,6 +85,10 @@ struct FToolUpgradeNode
 	// Upgrade type enum used to determine frame style in UI and to determine if the upgrade is a capstone upgrade
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tool Upgrade Node")
 	EToolUpgradeType UpgradeType = EToolUpgradeType::Minor;
+
+	// Upgrade group enum used to determine if the upgrade is a capstone upgrade for a specific ability
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tool Upgrade Node")
+	EToolUpgradeGroup UpgradeGroup = EToolUpgradeGroup::None;
 
 	// Unlock state and cost of the upgrade, used to determine if the upgrade can be unlocked
 	// and to display the cost in the UI and consume the cost when the upgrade is unlocked
