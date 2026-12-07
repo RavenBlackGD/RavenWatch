@@ -9,6 +9,7 @@
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "InputMappingContext.h"
+#include "UserSettings/EnhancedInputUserSettings.h"
 #include "Kismet/GameplayStatics.h"
 #include "HealthComponent.h"
 #include "BaseRifle.h"
@@ -16,6 +17,7 @@
 #include "Equipment/EquipmentComponent.h"
 #include "DrawDebugHelpers.h"
 #include "WBP_PauseMenu.h"
+#include "WBP_SkillTreeWidget.h"
 #include "AttributeSystem.h"
 #include "AttributeEffectComponent.h"
 #include "AttributeSetBase.h"
@@ -144,6 +146,12 @@ void ABasePlayer::BeginPlay()
 		{
 			if (DefaultMappingContext)
 			{
+				// Register so the player's saved key bindings are applied
+				if (UEnhancedInputUserSettings* InputSettings = Subsystem->GetUserSettings())
+				{
+					InputSettings->RegisterInputMappingContext(DefaultMappingContext);
+				}
+
 				Subsystem->AddMappingContext(DefaultMappingContext, 0);
 			}
 		}
@@ -404,6 +412,10 @@ void ABasePlayer::SetupPlayerInputComponent(UInputComponent* PlayerInputComponen
 			EnhancedInputComponent->BindAction(ActionTool2Ability2, ETriggerEvent::Started, this, &ABasePlayer::InputTool2Ability2);
 			EnhancedInputComponent->BindAction(ActionTool2Ability2, ETriggerEvent::Completed, this, &ABasePlayer::InputTool2Ability2Released);
 		}
+		if (ActionSkillTree)
+		{
+			EnhancedInputComponent->BindAction(ActionSkillTree, ETriggerEvent::Started, this, &ABasePlayer::InputSkillTreeToggle);
+		}
 	}
 	else
 	{
@@ -645,6 +657,11 @@ void ABasePlayer::UpdateManaHUD()
 	}
 }
 
+void ABasePlayer::SkillTreeTogle(const FInputActionValue& Value)
+{
+	InputSkillTreeToggle();
+}
+
 bool ABasePlayer::ApplyPotion(EPotionEffect Effect, float Amount, float Duration)
 {
 	if (Effect == EPotionEffect::Health)
@@ -865,8 +882,27 @@ void ABasePlayer::FoundInteractable(AActor* Interactable)
 
 	if (HUDWidget)
 	{
+		// Show whichever key Interact is currently bound to
+		FText KeyName = FText::FromString(TEXT("E"));
+
+		if (const APlayerController* PC = Cast<APlayerController>(GetController()))
+		{
+			if (const UEnhancedInputLocalPlayerSubsystem* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer()))
+			{
+				if (ActionInteract)
+				{
+					const TArray<FKey> Keys = Subsystem->QueryKeysMappedToAction(ActionInteract);
+					if (Keys.Num() > 0)
+					{
+						KeyName = Keys[0].GetDisplayName(false);
+					}
+				}
+			}
+		}
+
 		HUDWidget->SetInteractPrompt(FText::Format(
-			NSLOCTEXT("HUD", "InteractPrompt", "[E] {0}"),
+			NSLOCTEXT("HUD", "InteractPromptKey", "[{0}] {1}"),
+			KeyName,
 			TargetInteractable->InteractionData.InteractionName));
 	}
 }
@@ -972,6 +1008,39 @@ void ABasePlayer::InputPauseGame()
 
 		FInputModeUIOnly InputMode;
 		InputMode.SetWidgetToFocus(PauseMenuWidget->TakeWidget());
+		InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+		PlayerController->SetInputMode(InputMode);
+	}
+}
+
+void ABasePlayer::InputSkillTreeToggle()
+{
+	APlayerController* PlayerController = Cast<APlayerController>(GetController());
+	if (PlayerController == nullptr)
+	{
+		return;
+	}
+
+	if (PlayerController->IsPaused())
+	{
+		return;
+	}
+
+	if (SkillTreeClass && !SkillTreeWidget)
+	{
+		SkillTreeWidget = CreateWidget<UWBP_SkillTreeWidget>(PlayerController, SkillTreeClass);
+	}
+
+	if (SkillTreeWidget)
+	{
+		PlayerController->SetPause(true);
+
+		SkillTreeWidget->AddToViewport(100);
+
+		PlayerController->bShowMouseCursor = true;
+
+		FInputModeUIOnly InputMode;
+		InputMode.SetWidgetToFocus(SkillTreeWidget->TakeWidget());
 		InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
 		PlayerController->SetInputMode(InputMode);
 	}

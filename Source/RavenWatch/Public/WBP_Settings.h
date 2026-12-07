@@ -5,6 +5,8 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "Components/WidgetSwitcher.h"
+#include "Engine/DataAsset.h"
+#include "InputCoreTypes.h"
 #include "WBP_Settings.generated.h"
 
 class UWBP_ButtonWithText;
@@ -12,6 +14,7 @@ class USlider;
 class UComboBoxString;
 class UCheckBox;
 class UTextBlock;
+class UTexture2D;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnSettingsClosedSignature);
 
@@ -64,6 +67,9 @@ protected:
 	UWBP_ButtonWithText* ControlsButton;
 
 	UPROPERTY(meta = (BindWidget))
+	UWBP_ButtonWithText* AllButton;
+
+	UPROPERTY(meta = (BindWidget))
 	UWBP_ButtonWithText* GraphicsButton;
 
 	UPROPERTY(meta = (BindWidget))
@@ -98,7 +104,7 @@ protected:
 	UPROPERTY(meta = (BindWidget))
 	UWBP_ButtonWithText* ApplyWindowButton;
 
-	// Optional second Apply button on the Audio page. Runs the same apply and save.
+	// Apply button on the Audio page. Runs the same apply and save.
 	UPROPERTY(meta = (BindWidgetOptional))
 	UWBP_ButtonWithText* ApplyAudioButton;
 
@@ -140,6 +146,9 @@ protected:
 	// How long the Saved / Unsaved popups stay visible.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "UI Feedback")
 	float PopupDuration = 1.5f;
+
+	UFUNCTION()
+	void OnAllClicked();
 
 	UFUNCTION()
 	void OnControlsClicked();

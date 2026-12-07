@@ -10,6 +10,8 @@ struct FPlayerToolData;
 struct FToolAbility;
 
 class UToolAttributeSet;
+class UDataTable;
+class UTexture2D;
 
 // This class does not need to be modified.
 UINTERFACE(MinimalAPI)
@@ -19,7 +21,7 @@ class UPlayerToolInterface : public UInterface
 };
 
 /**
- * 
+ *
  */
 class RAVENWATCH_API IPlayerToolInterface
 {
@@ -39,4 +41,10 @@ public:
 
 	// Activate the ability at the given index (1 or 2)
 	virtual void ActivateAbility(int32 AbilityIndex) = 0;
+
+	// override on tool classes to supply a dedicated skill tree DataTable
+	virtual UDataTable* GetSkillTreeDataTable() const { return nullptr; }
+
+	// override on tool classes to supply a center hub icon texture
+	virtual TSoftObjectPtr<UTexture2D> GetSkillTreeHubIcon() const { return nullptr; }
 };
