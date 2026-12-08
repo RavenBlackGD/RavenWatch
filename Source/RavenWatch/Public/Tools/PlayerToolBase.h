@@ -11,6 +11,10 @@
 #include "Tools/ToolUpgradeTreeComponent.h"
 #include "PlayerToolBase.generated.h"
 
+DECLARE_MULTICAST_DELEGATE(FOnUpgradeTreeChanged);
+
+
+
 UENUM(BlueprintType)
 enum class EToolUpgradeOperationResult : uint8
 {
@@ -145,8 +149,8 @@ public:
 	virtual TSoftObjectPtr<UTexture2D> GetSkillTreeHubIcon() const override { return SkillTreeHubIcon; }
 	
 	// Functions to manage the skill tree and upgrades for this tool
-	EToolUpgradeOperationResult TryUnlockUpgrade(FName UpgradeID);
-	EToolUpgradeOperationResult TryToggleUpgrade(FName UpgradeID);
+	EToolUpgradeOperationResult TryUnlockUpgrade(FGuid UpgradeID);
+	EToolUpgradeOperationResult TryToggleUpgrade(FGuid UpgradeID);
 
 	// Virtual function to build upgrade tree for this tool, must be implemented in child classes to define the upgrade tree structure
 	virtual void BuildUpgradeTree();
@@ -163,7 +167,9 @@ public:
 
 	// skills already unlocked on this tool
 	UPROPERTY(BlueprintReadOnly, Category = "Skill Tree")
-	TSet<FName> UnlockedSkillIDs;
+	TSet<FGuid> UnlockedSkillIDs;
+
+	FOnUpgradeTreeChanged OnUpgradeTreeChanged;
 
 protected:
 	// Called when the game starts or when spawned

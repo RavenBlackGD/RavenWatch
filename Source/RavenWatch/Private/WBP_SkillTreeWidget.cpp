@@ -74,7 +74,7 @@ FVector2D UWBP_SkillTreeWidget::PolarToCartesian(float Radius, float AngleDegree
 
 bool UWBP_SkillTreeWidget::ArePrerequisitesMet(const FRavenSkillNodeData& Data) const
 {
-	for (const FName& PrereqID : Data.PrerequisiteSkillIDs)
+	for (const FGuid& PrereqID : Data.PrerequisiteSkillIDs)
 	{
 		const FRavenSpawnedSkillNode* PrereqRef = SpawnedNodes.Find(PrereqID);
 		if (!PrereqRef || !PrereqRef->bUnlocked)
@@ -108,7 +108,7 @@ void UWBP_SkillTreeWidget::RebuildTree()
 
 	for (const FRavenSkillNodeData* Row : AllRows)
 	{
-		if (!Row || Row->SkillID.IsNone())
+		if (!Row || Row->SkillID.IsValid() == false)
 		{
 			continue;
 		}
@@ -145,7 +145,7 @@ void UWBP_SkillTreeWidget::RebuildTree()
 	RefreshLines();
 }
 
-bool UWBP_SkillTreeWidget::TryUnlockSkill(FName SkillID)
+bool UWBP_SkillTreeWidget::TryUnlockSkill(FGuid SkillID)
 {
 	FRavenSpawnedSkillNode* NodeRef = SpawnedNodes.Find(SkillID);
 	if (!NodeRef || NodeRef->bUnlocked)
@@ -211,13 +211,13 @@ void UWBP_SkillTreeWidget::RefreshLines()
 		const FRavenSpawnedSkillNode& ChildNode = Pair.Value;
 
 		// A node with no prerequisites connects to the hub
-		TArray<FName> Parents = ChildNode.Data.PrerequisiteSkillIDs;
+		TArray<FGuid> Parents = ChildNode.Data.PrerequisiteSkillIDs;
 		if (Parents.IsEmpty())
 		{
-			Parents.Add(NAME_None);
+			Parents.Add(FGuid());
 		}
 
-		for (const FName& PrereqID : Parents)
+		for (const FGuid& PrereqID : Parents)
 		{
 			const FRavenSpawnedSkillNode* ParentNode = SpawnedNodes.Find(PrereqID);
 			const FVector2D Start = ParentNode ? ParentNode->LocalCenterOffset : FVector2D::ZeroVector;

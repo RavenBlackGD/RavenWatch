@@ -8,6 +8,12 @@
 #include "AttributeEffectTypes.h"
 #include "ToolUpgradeTreeComponent.generated.h"
 
+DECLARE_MULTICAST_DELEGATE_ThreeParams(
+	FOnUpgradeNodeStateChanged,
+	FGuid NodeID,
+	bool bIsUnlocked,
+	bool bIsActive);
+
 UENUM(BlueprintType)
 enum class EToolUpgradeType : uint8
 {
@@ -26,25 +32,35 @@ enum class EToolUpgradeGroup : uint8
 
 struct FToolUpgradeNodeConstructorData
 {
+	FGuid UpgradeID;
 	FName UpgradeName;
 	FText UpgradeDescription;
 	TObjectPtr<UTexture2D> UpgradeIcon = nullptr;
-	FGuid UpgradeID;
+
 	EToolUpgradeType UpgradeType = EToolUpgradeType::Minor;
 	EToolUpgradeGroup UpgradeGroup = EToolUpgradeGroup::None;
+
 	int32 UpgradeCost = 0;
+	TArray<FGuid> ParentUpgradeIDs;
+	TArray<FGuid> IncompatibleUpgradeIDs;
 	TArray<FAttributeModifier> UpgradeModifiers;
+
 	bool bIsToggleable = false;
-	FToolUpgradeNodeConstructorData()
-		: UpgradeName(NAME_None)
-		, UpgradeDescription(FText::GetEmpty())
-		, UpgradeIcon(nullptr)
-		, UpgradeID(FGuid::NewGuid())
-		, UpgradeType(EToolUpgradeType::Minor)
-		, UpgradeCost(0)
-		, bIsToggleable(false)
-	{
-	}
+};
+
+USTRUCT(BlueprintType)
+struct FToolUpgradeState
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FGuid UpgradeID;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bIsUnlocked = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bIsActive = false;
 };
 
 USTRUCT(BlueprintType)
@@ -183,6 +199,8 @@ struct FToolUpgradeNode
 
 };
 
+class UTexture2D;
+
 UCLASS(ClassGroup = (Custom), meta = (BlueprintSpawnableComponent))
 class RAVENWATCH_API UToolUpgradeTreeComponent : public UActorComponent
 {
@@ -191,39 +209,52 @@ class RAVENWATCH_API UToolUpgradeTreeComponent : public UActorComponent
 public:
 	// Sets default values for this component's properties
 	UToolUpgradeTreeComponent();
+	
+	// Returns the array of upgrade nodes in the upgrade tree
+	const TArray<FToolUpgradeNode>& GetUpgradeNodes() const;
 
-	// Get an upgrade node by ID, returns nullptr if not found
+	// Returns a pointer to the upgrade node with the specified UpgradeID, or nullptr if not found
 	FToolUpgradeNode* GetUpgradeNode(FGuid UpgradeID);
+	const FToolUpgradeNode* GetUpgradeNode(FGuid UpgradeID) const;
 
-	// Unlock an upgrade node by ID, returns true if successful, false if not found or cannot be unlocked
-	bool UnlockUpgrade(FGuid UpgradeID);
-
-	// Check if an upgrade can be toggled by ID, returns true if can be toggled, false if not found or cannot be toggled
-	bool CanToggleUpgrade(FGuid UpgradeID);
-
-	// Check if an upgrede can be activated by ID, returns true if can be activated, false if not found or cannot be activated
+	// State checking functions for upgrades, used to determine if an upgrade can be unlocked, activated, or deactivated
+	bool CanUnlockUpgrade(FGuid UpgradeID) const;
 	bool CanActivateUpgrade(FGuid UpgradeID) const;
+	bool CanDeactivateUpgrade(FGuid UpgradeID) const;
 
-	// Check if an upgrade is blocked by any of its stored incompatible upgrades being active, returns true if blocked, false if not found or not blocked
-	bool IsBlockedByActiveIncompatibleUpgrade(FGuid UpgradeID) const;
-
-	// Toggle an upgrade node by ID, returns true if successful, false if not found or cannot be toggled
+	// State changing functions for upgrades, used to unlock, activate, or deactivate an upgrade
+	bool UnlockUpgrade(FGuid UpgradeID);
+	bool ActivateUpgrade(FGuid UpgradeID);
+	bool DeactivateUpgrade(FGuid UpgradeID);
 	bool ToggleUpgrade(FGuid UpgradeID);
 
-	// Check if an upgrade node is active by ID, returns true if active, false if not found or not active
-	bool IsUpgradeActive(FGuid UpgradeID);
+	// State checking functions for upgrades, used to determine if an upgrade is unlocked or active, or if it is blocked by an active incompatible upgrade
+	bool IsUpgradeUnlocked(FGuid UpgradeID) const;
+	bool IsUpgradeActive(FGuid UpgradeID) const;
+	bool IsBlockedByActiveIncompatibleUpgrade(FGuid UpgradeID) const;
+	bool IsUpgradeGroupAvailable(FGuid UpgradeID) const;
 
-	// Create an upgrade node and add to the upgrade tree. Built from provided parameters
-	void CreateUpgradeNode(FGuid UpgradeID, FName UpgradeName, FText UpgradeDescription, TObjectPtr<UTexture2D> UpgradeIcon, EToolUpgradeType UpgradeType, int32 UpgradeCost, TArray<FAttributeModifier> UpgradeModifiers, bool bIsToggleable);
+	// Functions to add relationships between upgrades, used to build the upgrade tree and set up parent-child relationships and incompatible upgrades
+	bool AddParentRelationship(
+		FGuid ChildUpgradeID,
+		FGuid ParentUpgradeID);
+	bool AddIncompatibleRelationship(
+		FGuid UpgradeID,
+		FGuid IncompatibleUpgradeID);
 
-	// Create an upgrade node and add to the upgrade tree. Built from ToolUpgradeNodeConstructorData struct
-	void CreateUpgradeNode(const FToolUpgradeNodeConstructorData& NodeData);
-	
-	// Create an upgrade node as a child of another upgrade node
-	void CreateUpgradeNodeAsChild(FGuid UpgradeID, FName UpgradeName, FText UpgradeDescription, TObjectPtr<UTexture2D> UpgradeIcon, EToolUpgradeType UpgradeType, int32 UpgradeCost, TArray<FAttributeModifier> UpgradeModifiers, bool bIsToggleable, FGuid ParentUpgradeID);
+	// Function to create a new upgrade node in the upgrade tree
+	bool CreateUpgradeNode(
+		const FToolUpgradeNodeConstructorData& NodeData);
 
-	// Create an upgrade node as a child of another upgrade node. Built from ToolUpgradeNodeConstructorData struct
-	void CreateUpgradeNodeAsChild(const FToolUpgradeNodeConstructorData& NodeData, FGuid ParentUpgradeID);
+	// Function to clear the upgrade tree and reset the state of all upgrades
+	void ClearUpgradeTree();
+	void ResetUpgradeState();
+
+	// Function to validate the upgrade tree, checking for cycles, missing parent nodes, and other issues
+	bool ValidateUpgradeTree(
+		TArray<FText>& OutErrors) const;
+
+	FOnUpgradeNodeStateChanged OnUpgradeNodeStateChanged;
 
 protected:
 	// Called when the game starts
@@ -233,5 +264,7 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tool Upgrade Tree")
 	TArray<FToolUpgradeNode> UpgradeTreeNodes;
 
+private:
+	void RefreshToggleAvailability();
 
 };
