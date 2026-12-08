@@ -39,10 +39,11 @@ AEquipmentPickup::AEquipmentPickup()
 	InteractionData.InteractionDuration = 0.0f;
 }
 
-void AEquipmentPickup::PrepareDrop(UStaticMesh* Mesh, EEquipmentSlot Slot, FName ItemName)
+void AEquipmentPickup::PrepareDrop(UStaticMesh* Mesh, EEquipmentSlot Slot, FName ItemName, UTexture2D* Icon)
 {
 	EquipmentSlot = Slot;
 	EquipmentName = ItemName;
+	PickupIcon = Icon;
 
 	if (PickupMesh && Mesh)
 	{
@@ -56,6 +57,8 @@ void AEquipmentPickup::BeginPlay()
 	Super::BeginPlay();
 	
 	GeneratedItem = UEquipmentGenerator::GenerateEquipment(EquipmentSlot, EquipmentName);
+
+	GeneratedItem.ItemIcon = PickupIcon;
 
 	if (PickupMesh)
 	{

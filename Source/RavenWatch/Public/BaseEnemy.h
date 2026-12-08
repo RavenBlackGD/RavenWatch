@@ -46,6 +46,9 @@ struct FGearDropEntry
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Drop")
     FName ItemName = NAME_None;
 
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Drop")
+    TObjectPtr<UTexture2D> Icon = nullptr;
+
     // Which potion this row is. Gear rows ignore it.
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Drop",
         meta = (EditCondition = "Kind == EEnemyDropKind::Potion", EditConditionHides))

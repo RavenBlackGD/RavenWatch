@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Engine/Texture2D.h"
 #include "EquipmentTypes.generated.h"
 
 UENUM(BlueprintType)
@@ -91,6 +92,9 @@ struct FEquipmentInstance
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	FName ItemName = NAME_None;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Equipment|Visual")
+	TObjectPtr<UTexture2D> ItemIcon = nullptr;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	EEquipmentSlot Slot = EEquipmentSlot::Head;

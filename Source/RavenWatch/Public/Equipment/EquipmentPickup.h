@@ -20,7 +20,7 @@ public:
 	AEquipmentPickup();
 
 	// Called before BeginPlay so GenerateEquipment uses this slot and name.
-	void PrepareDrop(UStaticMesh* Mesh, EEquipmentSlot Slot, FName ItemName);
+	void PrepareDrop(UStaticMesh* Mesh, EEquipmentSlot Slot, FName ItemName, UTexture2D* Icon);
 
 protected:
 	virtual void BeginPlay() override;
@@ -39,6 +39,9 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Equipment")
 	FEquipmentInstance GeneratedItem;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment|Visual")
+	TObjectPtr<UTexture2D> PickupIcon = nullptr;
 
 public:	
 
