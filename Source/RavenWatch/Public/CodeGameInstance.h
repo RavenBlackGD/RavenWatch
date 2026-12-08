@@ -93,7 +93,7 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Levels")
 	TSoftObjectPtr<UWorld> HubMap;
 
-	// On: items found on a failed mission are kept. Off: a failed mission goes back to what the player had when it started.
+	// Keeps items found on a failed mission. Off sends the player back to what they had when it started.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Session")
 	bool bKeepItemsOnFailedMission = false;
 
@@ -117,7 +117,7 @@ public:
 		return Seed;
 	}
 
-	// Console test, for example: LoadMissionByName DA_Mission_ClearTest
+	// Test from the console with LoadMissionByName DA_Mission_ClearTest
 	UFUNCTION(Exec)
 	void LoadMissionByName(const FString& AssetName);
 

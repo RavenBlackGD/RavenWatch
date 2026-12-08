@@ -12,6 +12,7 @@ class AVolume;
 class ANavMeshBoundsVolume;
 class AChainGate;
 class UMissionDefinition;
+class AChunkSideStub;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FLevelReady);
 
@@ -70,7 +71,7 @@ public:
     UFUNCTION(BlueprintCallable, Category = Generation)
     TArray<AActor*> SpawnArea(int32 Area);
 
-    // How many areas were built: 1 for a single mission, plus one for each chained mission
+    // How many areas were built, one for the first mission and one more for each mission chained after it
     UFUNCTION(BlueprintPure, Category = Generation)
     int32 GetAreaCount() const { return Areas.Num(); }
 
@@ -160,6 +161,10 @@ private:
     void ApplySpawnRules(int32 Area);
     void FacePlayerAlongStart();
     void PlaceGates();
+    void PickBlockedStreets(FRandomStream& Stream);
+    void PlaceBlockedStreets();
+    void ShowEdgeFronts();
+    AChunkSideStub* FindSideStub(const FIntPoint& Cell, int32 WorldSide) const;
     void FitKillVolume();
     void FitNavBounds();
     FVector2D FitVolumeToLayout(AVolume* Volume, float Margin) const;
@@ -176,6 +181,13 @@ private:
 
     // Which objective each objective cell holds, so only a chunk providing it is picked there
     TMap<FIntPoint, FGameplayTag> ObjectiveCells;
+
+    // Edges that get a blocked street, as a cell and the side (North or East) it shares with its neighbour
+    TArray<TPair<FIntPoint, int32>> BlockedEdges;
+
+    // Each cell's loaded chunk and how many quarter turns it was placed with, to find its side stubs once it's in
+    TMap<FIntPoint, TWeakObjectPtr<ULevelStreamingDynamic>> CellLevels;
+    TMap<FIntPoint, int32> CellTurns;
 
     UPROPERTY()
     TArray<TObjectPtr<ULevelStreamingDynamic>> LoadedChunks;

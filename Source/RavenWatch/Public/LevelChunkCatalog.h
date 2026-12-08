@@ -63,6 +63,16 @@ enum class EChunkPlacement : uint8
     Edge        UMETA(DisplayName = "Edge Only")
 };
 
+// A side of a cell or chunk, in the same order as the open mask bits. North is +X, East is +Y.
+UENUM(BlueprintType)
+enum class EChunkSide : uint8
+{
+    North,
+    East,
+    South,
+    West
+};
+
 // One hand-built piece of street. Its map's origin is the cell centre and the floor top sits at Z 0.
 USTRUCT(BlueprintType)
 struct FLevelChunk
@@ -229,11 +239,11 @@ struct FLevelGenSettings
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Tags, meta = (Categories = "Theme"))
     FGameplayTagContainer Themes;
 
-    // Linear: cells from start to exit, both included
+    // Cells from start to exit, both included
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Linear, meta = (ClampMin = "2", EditCondition = "LayoutType == ELevelLayoutType::Linear", EditConditionHides))
     int32 MainPathLength = 6;
 
-    // Linear and Plaza: side streets grown off the path or lanes
+    // Side streets grown off the path or lanes
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Branches, meta = (ClampMin = "0", EditCondition = "LayoutType != ELevelLayoutType::Grid", EditConditionHides))
     int32 BranchCount = 2;
 
@@ -243,27 +253,27 @@ struct FLevelGenSettings
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Branches, meta = (ClampMin = "1", EditCondition = "LayoutType != ELevelLayoutType::Grid", EditConditionHides))
     int32 BranchLengthMax = 2;
 
-    // Grid: cells across, along X
+    // Cells across, along X
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Grid, meta = (ClampMin = "2", EditCondition = "LayoutType == ELevelLayoutType::Grid", EditConditionHides))
     int32 GridWidth = 6;
 
-    // Grid: cells deep, along Y
+    // Cells deep, along Y
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Grid, meta = (ClampMin = "2", EditCondition = "LayoutType == ELevelLayoutType::Grid", EditConditionHides))
     int32 GridHeight = 6;
 
-    // Grid: chance each cell becomes a closed Filler block, making city blocks. 0 means every cell is a street.
+    // Chance each cell becomes a closed Filler block, making city blocks. 0 means every cell is a street.
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Grid, meta = (ClampMin = "0.0", ClampMax = "0.6", EditCondition = "LayoutType == ELevelLayoutType::Grid", EditConditionHides))
     float FillChance = 0.0f;
 
-    // Grid: share of the grid that must become connected streets. Smaller layouts are thrown out and tried again.
+    // Share of the grid that must become connected streets. Smaller layouts are thrown out and tried again.
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Grid, meta = (ClampMin = "0.1", ClampMax = "0.9", EditCondition = "LayoutType == ELevelLayoutType::Grid", EditConditionHides))
     float MinStreetShare = 0.3f;
 
-    // Plaza: shortest lane out from the centre, in cells
+    // Shortest lane out from the centre, in cells
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Plaza, meta = (ClampMin = "1", EditCondition = "LayoutType == ELevelLayoutType::Plaza", EditConditionHides))
     int32 LaneLengthMin = 2;
 
-    // Plaza: longest lane out from the centre, in cells
+    // Longest lane out from the centre, in cells
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Plaza, meta = (ClampMin = "1", EditCondition = "LayoutType == ELevelLayoutType::Plaza", EditConditionHides))
     int32 LaneLengthMax = 3;
 
@@ -278,6 +288,10 @@ struct FLevelGenSettings
     // Avoid placing the same chunk next to itself when another one fits
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Variety)
     bool bAvoidSameNeighbour = true;
+
+    // Chance two unjoined neighbouring streets get a debris-blocked street between them. 0 is off.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Variety, meta = (ClampMin = "0.0", ClampMax = "1.0"))
+    float BlockedStreetChance = 0.0f;
 
     // Actors placed on chunk markers once the chunks load, before the mission starts
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Spawns)
@@ -298,6 +312,10 @@ struct FMapGenSettings
     // Fill empty cells with Filler chunks and ring the map with Border chunks
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Chunks)
     bool bAddFillerAndBorder = true;
+
+    // Spans a blocked street's gap, placed on the edge between the two cells and facing across it
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Chunks)
+    TSubclassOf<AActor> BlockedStreetClass;
 
     // Fresh layouts to try if one can't be filled with chunks
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Loading, meta = (ClampMin = "1"))

@@ -136,19 +136,19 @@ protected:
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Escape, meta = (ClampMin = "0.0"))
     float EscapeRadius;
 
-    // Escort missions: how close behind the player they stop
+    // How close behind the player they stop
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Escort, meta = (ClampMin = "50.0"))
     float FollowDistance;
 
-    // Escort missions: seconds between checks for the player and the exit zones
+    // Seconds between checks for the player and the exit zones
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Escort, meta = (ClampMin = "0.05"))
     float FollowCheckInterval;
 
-    // Escort missions: below this speed in cm/s they count as standing still
+    // Below this speed in cm/s they count as standing still
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Escort, meta = (ClampMin = "0.0"))
     float FollowStillSpeed;
 
-    // Escort missions: loops on the whole body while they stand still. Leave empty to use the Anim Blueprint idle.
+    // Loops on the whole body while they stand still. Leave empty to use the Anim Blueprint idle.
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Escort)
     UAnimSequenceBase* FollowIdleAnim;
 
