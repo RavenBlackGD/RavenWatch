@@ -33,6 +33,12 @@ void APlayerToolBase::ActivateAbility(int32 AbilityIndex)
 {
 }
 
+void APlayerToolBase::BuildUpgradeTree()
+{
+	// Create tool specific upgrade tree structure here. 
+	// This is a virtual function that should be overridden in child classes to define the upgrade tree structure for each specific tool.
+}
+
 UToolAttributeSet* APlayerToolBase::GetAbilityAttributes(int32 AbilityIndex) const
 {
 	return ToolData.GetAbilityAttributes(AbilityIndex);

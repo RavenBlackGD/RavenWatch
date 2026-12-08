@@ -11,6 +11,19 @@
 #include "Tools/ToolUpgradeTreeComponent.h"
 #include "PlayerToolBase.generated.h"
 
+UENUM(BlueprintType)
+enum class EToolUpgradeOperationResult : uint8
+{
+	Success,
+	NotFound,
+	AlreadyUnlocked,
+	PrerequisitesNotMet,
+	InsufficientCurrency,
+	NotUnlocked,
+	ConflictsWithActiveUpgrade,
+	NotToggleable
+};
+
 USTRUCT(BlueprintType)
 struct FToolAbility
 {
@@ -130,6 +143,13 @@ public:
 	// skill tree shown when this tool is equipped
 	virtual UDataTable* GetSkillTreeDataTable() const override { return SkillTreeDataTable; }
 	virtual TSoftObjectPtr<UTexture2D> GetSkillTreeHubIcon() const override { return SkillTreeHubIcon; }
+	
+	// Functions to manage the skill tree and upgrades for this tool
+	EToolUpgradeOperationResult TryUnlockUpgrade(FName UpgradeID);
+	EToolUpgradeOperationResult TryToggleUpgrade(FName UpgradeID);
+
+	// Virtual function to build upgrade tree for this tool, must be implemented in child classes to define the upgrade tree structure
+	virtual void BuildUpgradeTree();
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Skill Tree")
 	TObjectPtr<UDataTable> SkillTreeDataTable;

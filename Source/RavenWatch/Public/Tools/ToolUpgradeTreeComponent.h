@@ -24,18 +24,6 @@ enum class EToolUpgradeGroup : uint8
 	AbilityTwoCapstone
 };
 
-enum class EToolUpgradeOperationResult : uint8
-{
-	Success,
-	NotFound,
-	AlreadyUnlocked,
-	PrerequisitesNotMet,
-	InsufficientCurrency,
-	NotUnlocked,
-	ConflictsWithActiveUpgrade,
-	NotToggleable
-};
-
 struct FToolUpgradeNodeConstructorData
 {
 	FName UpgradeName;
@@ -209,6 +197,15 @@ public:
 
 	// Unlock an upgrade node by ID, returns true if successful, false if not found or cannot be unlocked
 	bool UnlockUpgrade(FGuid UpgradeID);
+
+	// Check if an upgrade can be toggled by ID, returns true if can be toggled, false if not found or cannot be toggled
+	bool CanToggleUpgrade(FGuid UpgradeID);
+
+	// Check if an upgrede can be activated by ID, returns true if can be activated, false if not found or cannot be activated
+	bool CanActivateUpgrade(FGuid UpgradeID) const;
+
+	// Check if an upgrade is blocked by any of its stored incompatible upgrades being active, returns true if blocked, false if not found or not blocked
+	bool IsBlockedByActiveIncompatibleUpgrade(FGuid UpgradeID) const;
 
 	// Toggle an upgrade node by ID, returns true if successful, false if not found or cannot be toggled
 	bool ToggleUpgrade(FGuid UpgradeID);
