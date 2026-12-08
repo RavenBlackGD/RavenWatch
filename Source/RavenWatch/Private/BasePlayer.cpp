@@ -29,9 +29,6 @@
 #include "Blueprint/UserWidget.h"
 #include "Tools/ToolControllerComponent.h"
 
-// Might remove these includes for tool saving to the component later
-#include "Tools/PlayerToolBase.h"
-
 // Sets default values
 ABasePlayer::ABasePlayer()
 {
@@ -259,30 +256,6 @@ void ABasePlayer::BeginPlay()
 	else
 	{
 		UE_LOG(LogTemp, Warning, TEXT("BasePlayer: HealthComponent was null. Health binds skipped."));
-	}
-
-	// Spawn the tool and equip it. Implementation will change when we have multiple tools and a tool equip system.
-	if (ToolController)
-	{
-		FActorSpawnParameters SpawnParams;
-		SpawnParams.Owner = this;
-		SpawnParams.Instigator = this;
-
-		if (ToolClass)
-		{
-			APlayerToolBase* Tool = GetWorld()->SpawnActor<APlayerToolBase>(ToolClass, GetActorTransform(), SpawnParams);
-			if (Tool)
-			{
-				Tool->AttachToComponent(GetMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale, WeaponSocketName);
-
-				Tool->InitializeTool();
-				ToolController->EquipToolOne(Tool);
-			}
-			else
-			{
-				UE_LOG(LogTemp, Warning, TEXT("BasePlayer: Tool failed to spawn."));
-			}
-		}
 	}
 
 	InteractionInfo.LastInteractionCheckTime = 0.0f;
@@ -1119,30 +1092,16 @@ void ABasePlayer::InputTool1Ability2Released()
 
 void ABasePlayer::InputTool2Ability1()
 {
-	//if (ToolController)
-	//{
-	//	ToolController->UseToolTwoAbility(1);
-	//}
-
-	UE_LOG(LogTemp, Log, TEXT("BasePlayer: InputTool2Ability1 called. Not currently implemented."));
-}
-
-void ABasePlayer::InputTool2Ability1Released()
-{
-	UE_LOG(LogTemp, Log, TEXT("BasePlayer: InputTool2Ability1Released called. Not currently implemented."));
+	if (ToolController)
+	{
+		ToolController->UseToolTwoAbility(1);
+	}
 }
 
 void ABasePlayer::InputTool2Ability2()
 {
-	//if (ToolController)
-	//{
-	//	ToolController->UseToolTwoAbility(2);
-	//}
-
-	UE_LOG(LogTemp, Log, TEXT("BasePlayer: InputTool2Ability2 called. Not currently implemented."));
-}
-
-void ABasePlayer::InputTool2Ability2Released()
-{
-	UE_LOG(LogTemp, Log, TEXT("BasePlayer: InputTool2Ability2Released called. Not currently implemented."));
+	if (ToolController)
+	{
+		ToolController->UseToolTwoAbility(2);
+	}
 }

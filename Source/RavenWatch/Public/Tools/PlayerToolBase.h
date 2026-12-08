@@ -148,11 +148,20 @@ public:
 	virtual UDataTable* GetSkillTreeDataTable() const override { return SkillTreeDataTable; }
 	virtual TSoftObjectPtr<UTexture2D> GetSkillTreeHubIcon() const override { return SkillTreeHubIcon; }
 	
-	// Functions to manage the skill tree and upgrades for this tool
+	// Initializes this tool's child-defined upgrade tree once.
+	void InitializeUpgradeTree();
+
+	// Read-only access for the controller and UI.
+	const UToolUpgradeTreeComponent* GetUpgradeTreeComponent() const
+	{
+		return UpgradeTreeComponent;
+	}
+
+	// Generic state operations. Currency validation and spending remain the controller's responsibility.
 	EToolUpgradeOperationResult TryUnlockUpgrade(FGuid UpgradeID);
 	EToolUpgradeOperationResult TryToggleUpgrade(FGuid UpgradeID);
 
-	// Virtual function to build upgrade tree for this tool, must be implemented in child classes to define the upgrade tree structure
+	// Child classes define their own nodes and relationships.
 	virtual void BuildUpgradeTree();
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Skill Tree")
@@ -180,7 +189,9 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Player Tool", meta = (AllowPrivateAccess = "true"))
 	FPlayerToolData ToolData;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Player Tool|Upgrade Tree")
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Player Tool|Upgrade Tree")
 	TObjectPtr<UToolUpgradeTreeComponent> UpgradeTreeComponent = nullptr;
 
+private:
+	bool bUpgradeTreeInitialized = false;
 };

@@ -21,18 +21,30 @@ public:
 	// Sets default values for this component's properties
 	UToolControllerComponent();
 
+	// Registers a tool for retention by this controller.
+	bool AddTool(APlayerToolBase* NewTool);
+
+	// Assigns a registered or newly registered tool to a slot.
+	bool TryEquipToolInSlot(int32 ToolSlotIndex, APlayerToolBase* NewTool);
+
+
 	UFUNCTION(BlueprintCallable, Category = "Tools")
 	void EquipToolOne(APlayerToolBase* NewTool);
 
 	UFUNCTION(BlueprintCallable, Category = "Tools")
+	void EquipToolTwo(APlayerToolBase* NewTool);
+
+	UFUNCTION(BlueprintCallable, Category = "Tools")
+	bool UnequipToolOne();
+
+	UFUNCTION(BlueprintCallable, Category = "Tools")
+	bool UnequipToolTwo();
+
+	UFUNCTION(BlueprintCallable, Category = "Tools")
 	bool UseToolOneAbility(int32 AbilityIndex);
 
-	// Activate tool two when more tools are implemented
-	//UFUNCTION(BlueprintCallable, Category = "Tools")
-	//void EquipToolTwo(APlayerToolBase* NewTool);
-	//
-	//UFUNCTION(BlueprintCallable, Category = "Tools")
-	//bool UseToolTwoAbility(int32 AbilityIndex);
+	UFUNCTION(BlueprintCallable, Category = "Tools")
+	bool UseToolTwoAbility(int32 AbilityIndex);
 
 	UFUNCTION(BlueprintPure, Category = "Tools")
 	APlayerToolBase* GetEquippedToolOne() const
@@ -40,17 +52,59 @@ public:
 		return EquippedToolOne;
 	}
 
+	UFUNCTION(BlueprintPure, Category = "Tools")
+	APlayerToolBase* GetEquippedToolTwo() const
+	{
+		return EquippedToolTwo;
+	}
+
+	UFUNCTION(BlueprintPure, Category = "Tools")
+	APlayerToolBase* GetStoredTool(int32 Index) const
+	{
+		return StoredTools.IsValidIndex(Index)
+			? StoredTools[Index]
+			: nullptr;
+	}
+
+	UFUNCTION(BlueprintPure, Category = "Tools")
+	int32 GetStoredToolCount() const
+	{
+		return StoredTools.Num();
+	}
+
 protected:
 	// Called when the game starts
 	virtual void BeginPlay() override;
 
-	UPROPERTY()
-	TObjectPtr<APlayerToolBase> EquippedToolOne;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tools|Starting Tools")
+	TSubclassOf<APlayerToolBase> StartingToolOneClass;
 
-	//UPROPERTY()
-	//TObjectPtr<APlayerToolBase> EquippedToolTwo;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tools|Starting Tools")
+	TSubclassOf<APlayerToolBase> StartingToolTwoClass;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Tools")
+	TArray<TObjectPtr<APlayerToolBase>> StoredTools;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Tools")
+	TObjectPtr<APlayerToolBase> EquippedToolOne = nullptr;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Tools")
+	TObjectPtr<APlayerToolBase> EquippedToolTwo = nullptr;
 
 private:
+	bool SpawnAndEquipStartingTool(
+		TSubclassOf<APlayerToolBase> ToolClass,
+		int32 ToolSlotIndex);
+
+	bool UseToolAbility(
+		APlayerToolBase* Tool,
+		int32 ToolSlotIndex,
+		int32 AbilityIndex);
+
+	static int32 MakeAbilityCooldownKey(
+		int32 ToolSlotIndex,
+		int32 AbilityIndex);
+
 	UPROPERTY()
 	TMap<int32, float> AbilityCooldownEndTimes;
 
