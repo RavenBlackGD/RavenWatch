@@ -8,9 +8,11 @@
 #include "CodeGameInstance.h"
 #include "MissionDefinition.h"
 #include "ChainGate.h"
+#include "ChunkSideStub.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/LevelStreamingDynamic.h"
+#include "Engine/Level.h"
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/Pawn.h"
@@ -266,6 +268,7 @@ void AProcLevelGenerator::Generate()
 
     FacePlayerAlongStart();
     PlaceGates();
+    PickBlockedStreets(Stream);
 
     // Loads now, or one at a time in reveal mode. FinishLoading starts the navmesh wait when the last one is in.
     LoadChunks(Placements);
@@ -561,7 +564,7 @@ bool AProcLevelGenerator::BuildGrid(FRandomStream& Stream, const FLevelGenSettin
         }
     }
 
-    // Carve the streets: wander to an unvisited neighbour, back up when stuck, so every street can be reached
+    // Carve the streets by wandering to an unvisited neighbour and backing up when stuck, so every street can be reached
     Cells.Add(StartCell);
     TArray<FIntPoint> Stack;
     Stack.Add(StartCell);
@@ -1273,25 +1276,47 @@ void AProcLevelGenerator::Connect(const FIntPoint& A, const FIntPoint& B)
         return false;
     }
 
-void AProcLevelGenerator::LoadChunks(const TArray<FPlacement>& Placements)
-{
-    // Instant: load them all now so the player has ground under them straight away
+    void AProcLevelGenerator::LoadChunks(const TArray<FPlacement>& Placements)
+    {
+    CellLevels.Reset();
+    CellTurns.Reset();
+
+        // Load them all now so the player has ground under them straight away
     if (Map.RevealStepTime <= 0.0f)
     {
+        // The start chunk goes in first, on its own
         for (const FPlacement& Placement : Placements)
         {
-            LoadChunk(Placement);
+            if (Cells.FindChecked(Placement.Cell).Role == EChunkRole::Start)
+            {
+                LoadChunk(Placement);
+                UGameplayStatics::FlushLevelStreaming(this);
+            }
+        }
+        for (const FPlacement& Placement : Placements)
+        {
+            if (Cells.FindChecked(Placement.Cell).Role != EChunkRole::Start)
+            {
+                LoadChunk(Placement);
+            }
         }
         UGameplayStatics::FlushLevelStreaming(this);
         FinishLoading();
         return;
     }
 
-    // Reveal: each area's streets spread out from its start in play order, then the filler blocks, then the border closes in
+    // Each area's streets spread out from its start in play order, then the filler blocks, then the border closes in
     const int32 FillerGroup = Areas.Num();
     auto RevealKey = [this, FillerGroup](const FPlacement& Placement)
         {
             const FCell& Cell = Cells.FindChecked(Placement.Cell);
+
+            // The player stands on the start chunk, so it goes before everything else
+            if (Cell.Role == EChunkRole::Start)
+            {
+                return FIntPoint(-1, 0);
+            }
+
             const bool bBorder = Cell.Role == EChunkRole::Border || Cell.Role == EChunkRole::BorderCorner;
             const int32 Group = bBorder ? FillerGroup + 1 : (Cell.Role == EChunkRole::Filler ? FillerGroup : Cell.Area);
             const int32 Distance = Group < FillerGroup ? Cell.DistanceFromStart : FMath::Abs(Placement.Cell.X) + FMath::Abs(Placement.Cell.Y);
@@ -1328,7 +1353,15 @@ void AProcLevelGenerator::LoadChunk(const FPlacement& Placement)
     ULevelStreamingDynamic* Streaming = ULevelStreamingDynamic::LoadLevelInstanceBySoftObjectPtr(this, Chunk.Level, Location, Rotation, bLoaded);
     if (bLoaded && Streaming)
     {
+        // Loaded in full during the flush, so the ground is there before the player can fall
+        if (Cells.FindChecked(Placement.Cell).Role == EChunkRole::Start)
+        {
+            Streaming->bShouldBlockOnLoad = true;
+        }
+
         LoadedChunks.Add(Streaming);
+        CellLevels.Add(Placement.Cell, Streaming);
+        CellTurns.Add(Placement.Cell, Placement.Turns);
     }
     else
     {
@@ -1389,6 +1422,12 @@ void AProcLevelGenerator::FinishLoading()
     ChunkWaitStart = -1.0f;
 
     UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: Seed %d, %d chunks loaded."), UsedSeed, LoadedChunks.Num());
+
+    // Every chunk's side stubs exist now. The navmesh wait below builds around the blocked streets.
+    PlaceBlockedStreets();
+
+    // With every neighbour in, walls on a chunk's edge can tell whether they face open ground
+    ShowEdgeFronts();
 
     // Every chunk's markers exist now. Place the mission's actors before the mission counts them.
     // Later areas wait for SpawnArea, when their mission starts.
@@ -1696,6 +1735,152 @@ void AProcLevelGenerator::PlaceGates()
         UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: Gate %s into area %d placed between (%d, %d) and (%d, %d), facing yaw %.0f."),
             *GateClass->GetName(), Area + 1, Joined.JoinCell.X, Joined.JoinCell.Y, Joined.StartCell.X, Joined.StartCell.Y, Rotation.Yaw);
     }
+}
+
+void AProcLevelGenerator::PickBlockedStreets(FRandomStream& Stream)
+{
+    // Decide which unjoined neighbouring streets get a blocked street between them. The chunks aren't loaded yet, so this only picks where.
+    BlockedEdges.Reset();
+
+    auto IsStreet = [](const FCell& Cell)
+        {
+            return Cell.Role != EChunkRole::Filler && Cell.Role != EChunkRole::Border && Cell.Role != EChunkRole::BorderCorner;
+        };
+
+    TArray<FIntPoint> Keys;
+    Cells.GetKeys(Keys);
+    SortCells(Keys);
+
+    for (const FIntPoint& Key : Keys)
+    {
+        const FCell& Mine = Cells.FindChecked(Key);
+        const float Chance = Areas[Mine.Area].Settings.BlockedStreetChance;
+        if (Chance <= 0.0f || !IsStreet(Mine))
+        {
+            continue;
+        }
+
+        // North and East only, so each pair is checked once
+        for (int32 Dir = 0; Dir < 2; ++Dir)
+        {
+            const FCell* Theirs = Cells.Find(Key + Directions[Dir]);
+            if (Theirs == nullptr || !IsStreet(*Theirs) || (Mine.OpenMask & (1 << Dir)) != 0)
+            {
+                continue;
+            }
+            if (Stream.FRand() < Chance)
+            {
+                BlockedEdges.Add({ Key, Dir });
+            }
+        }
+    }
+
+    if (BlockedEdges.Num() > 0 && !Map.BlockedStreetClass)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("ProcLevelGenerator: %d blocked streets were picked but no Blocked Street Class is set. None will be placed."), BlockedEdges.Num());
+        BlockedEdges.Reset();
+    }
+}
+
+void AProcLevelGenerator::PlaceBlockedStreets()
+{
+    if (BlockedEdges.Num() == 0)
+    {
+        return;
+    }
+
+    const float CellSize = Map.Catalog->CellSize;
+    int32 Placed = 0;
+    for (const TPair<FIntPoint, int32>& Edge : BlockedEdges)
+    {
+        const FIntPoint Other = Edge.Key + Directions[Edge.Value];
+
+        // Both chunks need a stub on the sides facing each other, or the gap would open into a solid building
+        AChunkSideStub* MineStub = FindSideStub(Edge.Key, Edge.Value);
+        AChunkSideStub* TheirStub = FindSideStub(Other, (Edge.Value + 2) % 4);
+        if (MineStub == nullptr || TheirStub == nullptr)
+        {
+            UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: No side stub between (%d, %d) and (%d, %d). Left as buildings."), Edge.Key.X, Edge.Key.Y, Other.X, Other.Y);
+            continue;
+        }
+
+        MineStub->OpenGap();
+        TheirStub->OpenGap();
+
+        // On the edge between the two cells, on the floor, facing across it
+        const FVector Location = GetActorLocation() + FVector(
+            (Edge.Key.X + Other.X) * 0.5f * CellSize,
+            (Edge.Key.Y + Other.Y) * 0.5f * CellSize,
+            0.0f);
+        const FRotator Rotation(0.0f, Edge.Value * 90.0f, 0.0f);
+
+        FActorSpawnParameters Params;
+        Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+        if (GetWorld()->SpawnActor<AActor>(Map.BlockedStreetClass, Location, Rotation, Params))
+        {
+            ++Placed;
+        }
+    }
+
+    UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: %d of %d blocked streets placed."), Placed, BlockedEdges.Num());
+}
+
+void AProcLevelGenerator::ShowEdgeFronts()
+{
+    // Every edge front is checked before any is shown, so one front's sidewalk can't block the next one's check
+    TArray<AChunkEdgeFront*> Clear;
+    int32 Total = 0;
+    for (const TPair<FIntPoint, TWeakObjectPtr<ULevelStreamingDynamic>>& Pair : CellLevels)
+    {
+        const ULevel* Level = Pair.Value.IsValid() ? Pair.Value->GetLoadedLevel() : nullptr;
+        if (Level == nullptr)
+        {
+            continue;
+        }
+
+        for (AActor* Actor : Level->Actors)
+        {
+            AChunkEdgeFront* Edge = Cast<AChunkEdgeFront>(Actor);
+            if (Edge == nullptr)
+            {
+                continue;
+            }
+            ++Total;
+            if (Edge->IsClear())
+            {
+                Clear.Add(Edge);
+            }
+        }
+    }
+
+    for (AChunkEdgeFront* Edge : Clear)
+    {
+        Edge->Show();
+    }
+
+    UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: %d of %d edge fronts face open ground and are shown."), Clear.Num(), Total);
+}
+
+AChunkSideStub* AProcLevelGenerator::FindSideStub(const FIntPoint& Cell, int32 WorldSide) const
+{
+    const TWeakObjectPtr<ULevelStreamingDynamic>* Streaming = CellLevels.Find(Cell);
+    const ULevel* Level = (Streaming && Streaming->IsValid()) ? (*Streaming)->GetLoadedLevel() : nullptr;
+    if (Level == nullptr)
+    {
+        return nullptr;
+    }
+
+    // Turning a chunk moves each side one step clockwise, so undo its turns to get the side as it was built
+    const int32 LocalSide = (WorldSide - CellTurns.FindRef(Cell) % 4 + 4) % 4;
+    for (AActor* Actor : Level->Actors)
+    {
+        AChunkSideStub* Stub = Cast<AChunkSideStub>(Actor);
+        if (Stub && static_cast<int32>(Stub->Side) == LocalSide)
+        {
+            return Stub;
+        }
+    }
+    return nullptr;
 }
 
 void AProcLevelGenerator::FacePlayerAlongStart()

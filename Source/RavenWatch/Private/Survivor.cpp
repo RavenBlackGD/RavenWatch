@@ -255,7 +255,7 @@ void ASurvivor::StartFleeing()
         return;
     }
 
-    // Escort missions: stay with the player until they lead us into an exit zone
+    // On escort missions they follow the player until the player leads them into an exit zone
     if (State == ESurvivorState::Following)
     {
         GetWorldTimerManager().SetTimer(FollowTimerHandle, this, &ASurvivor::UpdateFollow, FollowCheckInterval, true, 0.0f);
@@ -296,7 +296,7 @@ FVector ASurvivor::FindEscapeLocation() const
         const bool bUseAreas = Generator && Generator->GetAreaCount() > 1;
         const int32 MyArea = bUseAreas ? Generator->GetAreaAt(GetActorLocation()) : INDEX_NONE;
 
-        // Lower is better: 0 own area, 1 an earlier area, 2 anywhere else
+        // Lower is better, with 0 for their own area, 1 for an earlier area and 2 for anywhere else
         auto Rank = [&](const AActor* Exit)
             {
                 if (!bUseAreas)

@@ -53,7 +53,7 @@ protected:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Exit, meta = (ClampMin = "50.0"))
     FVector ZoneSize = FVector(1000.0f, 1000.0f, 400.0f);
 
-    // On: the mesh is stretched to fill the zone exactly, whatever size it was made at. Off: it keeps the scale set in the Blueprint.
+    // Stretches the mesh to fill the zone exactly, whatever size it was made at. Off keeps the scale set in the Blueprint.
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Exit)
     bool bStretchMeshToZone = true;
 

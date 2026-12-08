@@ -259,7 +259,7 @@ protected:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Objective)
     EMissionEndRule EndRule;
 
-    // On: a mission with these rules is always the last of a chain. Anything chained after it is left off the map.
+    // A mission with these rules is always the last of a chain. Anything chained after it is left off the map.
     // For rules that need the area's own exit, which turns into the street to the next area when something follows.
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Chain)
     bool bEndsChain;
@@ -272,19 +272,19 @@ protected:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Objective)
     bool bEnemiesHuntSurvivors;
 
-    // Reach the Exit, and Escort Survivors while someone is following: show a HUD waypoint on the nearest exit zone
+    // Shows a HUD waypoint on the nearest exit zone on Reach the Exit, and on Escort Survivors while someone is following
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Objective, meta = (EditCondition = "EndRule == EMissionEndRule::ReachExit || EndRule == EMissionEndRule::EscortSurvivors", EditConditionHides))
     bool bShowExitWaypoint;
 
-    // Escort Survivors: the survivor Blueprint the player starts with
+    // The survivor Blueprint the player starts with
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Escort, meta = (EditCondition = "EndRule == EMissionEndRule::EscortSurvivors", EditConditionHides))
     TSubclassOf<ASurvivor> EscortSurvivorClass;
 
-    // Escort Survivors: how many start with the player. Keep it above Min Survivors Saved so a few can be lost.
+    // How many start with the player. Keep it above Min Survivors Saved so a few can be lost.
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Escort, meta = (EditCondition = "EndRule == EMissionEndRule::EscortSurvivors", EditConditionHides, ClampMin = "0"))
     int32 EscortSurvivorCount;
 
-    // Escort Survivors: they appear at a random reachable point this far from the player
+    // Survivors appear at a random reachable point this far from the player
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Escort, meta = (EditCondition = "EndRule == EMissionEndRule::EscortSurvivors", EditConditionHides, ClampMin = "0.0"))
     float EscortSpawnRadius;
 
@@ -298,7 +298,7 @@ protected:
     // True once the player reached an exit zone on a Reach the Exit mission
     bool bReachedExit;
 
-    // Timed Holdout: seconds the player has to stay alive
+    // Seconds the player has to stay alive
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Holdout, meta = (EditCondition = "EndRule == EMissionEndRule::Survive", EditConditionHides, ClampMin = "1.0"))
     float HoldoutSeconds;
 
