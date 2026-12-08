@@ -479,7 +479,7 @@ void ABaseEnemy::DropLoot()
         return;
     }
 
-    Spawned->PrepareDrop(Chosen->Mesh, Chosen->Slot, Chosen->ItemName);
+    Spawned->PrepareDrop(Chosen->Mesh, Chosen->Slot, Chosen->ItemName, Chosen->Icon);
     UE_LOG(LogTemp, Log, TEXT("BaseEnemy: Dropped %s."), *Chosen->ItemName.ToString());
     Spawned->FinishSpawning(SpawnTransform);
 }

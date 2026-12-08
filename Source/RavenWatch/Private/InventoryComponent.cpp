@@ -204,6 +204,63 @@ FText UInventoryComponent::GetCharacterStatsSummary() const
 	return FText::FromString(Summary);
 }
 
+TArray<FInventoryStatRow> UInventoryComponent::GetCharacterStatRows() const
+{
+	TArray<FInventoryStatRow> Rows;
+
+	const AActor* Owner = GetOwner();
+
+	if (!Owner)
+	{
+		return Rows;
+	}
+
+	const UAttributeSystem* Attributes = Owner->FindComponentByClass<UAttributeSystem>();
+
+	if (!Attributes)
+	{
+		return Rows;
+	}
+
+	const auto Combat = UCombatAttributeSet::StaticClass();
+	const auto Player = UPlayerAttributeSet::StaticClass();
+
+	auto AddStat = [&](const TCHAR* Label, TSubclassOf<UAttributeSetBase> SetClass, FName AttributeName, bool bRightColumn, bool bPercent = false)
+		{
+			float Value = 0.0f;
+
+			if (Attributes->GetAttributeValue(SetClass, AttributeName, Value))
+			{
+				FInventoryStatRow Row;
+
+				Row.StatName = FText::FromString(Label);
+				Row.StatValue = FText::FromString(bPercent ? FString::Printf(TEXT("%.0f%%"), Value) : FString::Printf(TEXT("%.0f"), Value));
+
+				Row.bRightColumn = bRightColumn;
+
+				Rows.Add(Row);
+			}
+		};
+
+	// LEFT COLUMN: Resources and primary attributes
+	AddStat(TEXT("Max Health"), Combat, TEXT("MaxHealth"), false);
+	AddStat(TEXT("Max Mana"), Player, TEXT("MaxMana"), false);
+	AddStat(TEXT("Strength"), Player, TEXT("Strength"), false);
+	AddStat(TEXT("Dexterity"), Player, TEXT("Dexterity"), false);
+	AddStat(TEXT("Intelligence"), Player, TEXT("Intelligence"), false);
+	AddStat(TEXT("Movement Speed"), Combat, TEXT("MovementSpeed"), false, true);
+
+	// RIGHT COLUMN: Combat statistics
+	AddStat(TEXT("Armor"), Combat, TEXT("Armor"), true);
+	AddStat(TEXT("Damage"), Combat, TEXT("DamageAmount"), true);
+	AddStat(TEXT("Attack Speed"), Combat, TEXT("AttackSpeed"), true, true);
+	AddStat(TEXT("Crit Chance"), Combat, TEXT("CriticalChance"), true, true);
+	AddStat(TEXT("Crit Damage"), Combat, TEXT("CriticalDamage"), true, true);
+	AddStat(TEXT("Evade Chance"), Combat, TEXT("EvadeChance"), true, true);
+
+	return Rows;
+}
+
 // Called when the game starts
 void UInventoryComponent::BeginPlay()
 {
