@@ -9,6 +9,21 @@
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnInventoryChanged);
 
+USTRUCT(BlueprintType)
+struct FInventoryStatRow
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly)
+	FText StatName;
+
+	UPROPERTY(BlueprintReadOnly)
+	FText StatValue;
+
+	UPROPERTY(BlueprintReadOnly)
+	bool bRightColumn = false;
+};
+
 UCLASS( ClassGroup=(Custom), meta=(BlueprintSpawnableComponent) )
 class RAVENWATCH_API UInventoryComponent : public UActorComponent
 {
@@ -47,6 +62,9 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Inventory|Stats")
 	FText GetCharacterStatsSummary() const;
+
+	UFUNCTION(BlueprintPure, Category = "Inventory|Stats")
+	TArray<FInventoryStatRow> GetCharacterStatRows() const;
 
 protected:
 	// Called when the game starts
