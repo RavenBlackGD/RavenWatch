@@ -302,7 +302,7 @@ bool UCodeGameInstance::SaveAndQuit()
 
 void UCodeGameInstance::ReplayCurrentLevel(bool bKeepCurrentItems)
 {
-	// The same map again: the next generated level uses the last one's seed. 0 on hand-made levels changes nothing.
+	// The next generated level reuses the last one's seed, so it's the same map. 0 on hand-made levels changes nothing.
 	ReplaySeed = LastLevelSeed;
 
 	// A mission replays through LoadMission so its game mode comes along

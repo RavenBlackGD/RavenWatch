@@ -40,7 +40,7 @@ protected:
 
     virtual void BeginPlay() override;
 
-    // For the Blueprint child: play the opening animation, sound or effect
+    // Plays the opening animation, sound or effect in the Blueprint child
     UFUNCTION(BlueprintImplementableEvent, Category = Gate)
     void OnGateOpened();
 
@@ -56,7 +56,7 @@ protected:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = Gate)
     TObjectPtr<UStaticMeshComponent> GateMesh;
 
-    // On: the mesh is stretched to cover the Blocker exactly, whatever size it was made at. Off: it keeps the scale set in the Blueprint.
+    // Stretches the mesh to cover the Blocker exactly, whatever size it was made at. Off keeps the scale set in the Blueprint.
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Gate)
     bool bStretchMeshToBlocker = true;
 

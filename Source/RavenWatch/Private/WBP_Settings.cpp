@@ -184,35 +184,35 @@ void UWBP_Settings::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 	}
 }
 
-void UWBP_Settings::OnAllClicked()
+void UWBP_Settings::ShowSections(bool bControls, bool bGraphics, bool bAudio)
 {
-	if (SettingsSwitcher)
-	{
-		SettingsSwitcher->SetActiveWidgetIndex(0);
-	}
-}
-void UWBP_Settings::OnControlsClicked()
-{
-	if (SettingsSwitcher)
-	{
-		SettingsSwitcher->SetActiveWidgetIndex(1);
-	}
+	auto Set = [](UWidget* W, bool bShow)
+		{
+			if (W) { W->SetVisibility(bShow ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
+		};
+	Set(ControlsSection, bControls);
+	Set(GraphicsSection, bGraphics);
+	Set(AudioSection, bAudio);
 }
 
-void UWBP_Settings::OnGraphicsClicked()
-{
-	if (SettingsSwitcher)
-	{
-		SettingsSwitcher->SetActiveWidgetIndex(2);
-	}
+void UWBP_Settings::OnAllClicked() 
+{ 
+	ShowSections(true, true, true); 
 }
 
-void UWBP_Settings::OnAudioClicked()
-{
-	if (SettingsSwitcher)
-	{
-		SettingsSwitcher->SetActiveWidgetIndex(3);
-	}
+void UWBP_Settings::OnControlsClicked() 
+{ 
+	ShowSections(true, false, false); 
+}
+
+void UWBP_Settings::OnGraphicsClicked() 
+{ 
+	ShowSections(false, true, false); 
+}
+
+void UWBP_Settings::OnAudioClicked() 
+{ 
+	ShowSections(false, false, true); 
 }
 
 void UWBP_Settings::OnExitButtonClicked()

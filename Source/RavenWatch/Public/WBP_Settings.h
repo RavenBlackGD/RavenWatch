@@ -7,6 +7,7 @@
 #include "Components/WidgetSwitcher.h"
 #include "Engine/DataAsset.h"
 #include "InputCoreTypes.h"
+#include "Components/Widget.h"
 #include "WBP_Settings.generated.h"
 
 class UWBP_ButtonWithText;
@@ -61,7 +62,13 @@ protected:
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 
 	UPROPERTY(meta = (BindWidget))
-	UWidgetSwitcher* SettingsSwitcher;
+	UWidget* ControlsSection;
+
+	UPROPERTY(meta = (BindWidget))
+	UWidget* GraphicsSection;
+
+	UPROPERTY(meta = (BindWidget))
+	UWidget* AudioSection;
 
 	UPROPERTY(meta = (BindWidget))
 	UWBP_ButtonWithText* ControlsButton;
@@ -220,6 +227,8 @@ private:
 
 	// True while the Unsaved popup is showing. When it times out the menu closes.
 	bool bUnsavedWarningActive = false;
+
+	void ShowSections(bool bControls, bool bGraphics, bool bAudio);
 
 	void InitializeWindowSettings();
 	void InitializeBasicGraphicsSettings();

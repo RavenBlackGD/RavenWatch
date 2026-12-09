@@ -29,7 +29,7 @@ AMissionMarker::AMissionMarker()
 	}
 #endif
 
-	// Only a marker: nothing to see, hit or walk around in game
+	// Only a marker, so there's nothing to see, hit or walk around in game
 	SetActorHiddenInGame(true);
 	SetActorEnableCollision(false);
 	SetCanBeDamaged(false);

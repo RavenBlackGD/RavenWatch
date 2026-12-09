@@ -955,6 +955,11 @@ void ABasePlayer::Interact()
 
 void ABasePlayer::InputPauseGame()
 {
+	if (CloseOpenMenu())
+	{
+		return;
+	}
+
 	APlayerController* PlayerController = Cast<APlayerController>(GetController());
 	if (PlayerController == nullptr)
 	{
@@ -1021,9 +1026,19 @@ void ABasePlayer::InputSkillTreeToggle()
 
 void ABasePlayer::InputToggleInventory()
 {
-	APlayerController* PC = Cast<APlayerController>(GetController());
+	APlayerController* PlayerController = Cast<APlayerController>(GetController());
+	if (PlayerController == nullptr)
+	{
+		return;
+	}
 
-	if (!PC)
+	if (InventoryWidget && InventoryWidget->IsInViewport())
+	{
+		CloseInventory();
+		return;
+	}
+
+	if (PlayerController->IsPaused())
 	{
 		return;
 	}
@@ -1032,35 +1047,42 @@ void ABasePlayer::InputToggleInventory()
 	{
 		if (!InventoryWidgetClass)
 		{
+			UE_LOG(LogTemp, Warning, TEXT("BasePlayer: InventoryWidgetClass is not set."));
 			return;
 		}
-
-		InventoryWidget = CreateWidget<UUserWidget>(PC, InventoryWidgetClass);
-
+		InventoryWidget = CreateWidget<UUserWidget>(PlayerController, InventoryWidgetClass);
 		if (!InventoryWidget)
 		{
 			return;
 		}
 	}
 
-	if (InventoryWidget->IsInViewport())
+	PlayerController->SetPause(true);
+
+	InventoryWidget->AddToViewport(100);
+	PlayerController->bShowMouseCursor = true;
+
+	FInputModeGameAndUI InputMode;
+	InputMode.SetWidgetToFocus(InventoryWidget->TakeWidget());
+	InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+	InputMode.SetHideCursorDuringCapture(false);
+	PlayerController->SetInputMode(InputMode);
+}
+
+void ABasePlayer::CloseInventory()
+{
+	APlayerController* PlayerController = Cast<APlayerController>(GetController());
+
+	if (InventoryWidget && InventoryWidget->IsInViewport())
 	{
 		InventoryWidget->RemoveFromParent();
-
-		PC->bShowMouseCursor = false;
-		PC->SetInputMode(FInputModeGameOnly());
 	}
-	else
+
+	if (PlayerController)
 	{
-		InventoryWidget->AddToViewport(50);
-
-		PC->bShowMouseCursor = true;
-
-		FInputModeGameAndUI InputMode;
-		InputMode.SetWidgetToFocus(InventoryWidget->TakeWidget());
-		InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
-
-		PC->SetInputMode(InputMode);
+		PlayerController->SetPause(false);
+		PlayerController->bShowMouseCursor = false;
+		PlayerController->SetInputMode(FInputModeGameOnly());
 	}
 }
 
@@ -1114,4 +1136,37 @@ void ABasePlayer::InputTool2Ability2()
 void ABasePlayer::InputTool2Ability2Released()
 {
 	UE_LOG(LogTemp, Log, TEXT("BasePlayer: InputTool2Ability2Released called. Not currently implemented."));
+}
+
+void ABasePlayer::ResumeGameplay()
+{
+	if (APlayerController* PlayerController = Cast<APlayerController>(GetController()))
+	{
+		PlayerController->SetPause(false);
+		PlayerController->bShowMouseCursor = false;
+		PlayerController->SetInputMode(FInputModeGameOnly());
+	}
+}
+
+bool ABasePlayer::CloseOpenMenu()
+{
+	if (InventoryWidget && InventoryWidget->IsInViewport())
+	{
+		InventoryWidget->RemoveFromParent();
+	}
+	else if (SkillTreeWidget && SkillTreeWidget->IsInViewport())
+	{
+		SkillTreeWidget->RemoveFromParent();
+	}
+	else if (PauseMenuWidget && PauseMenuWidget->IsInViewport())
+	{
+		PauseMenuWidget->RemoveFromParent();
+	}
+	else
+	{
+		return false;
+	}
+
+	ResumeGameplay();
+	return true;
 }

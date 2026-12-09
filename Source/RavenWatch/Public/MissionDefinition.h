@@ -11,7 +11,7 @@ class ARavenGameMode;
 class ULevelGenPreset;
 class UTexture2D;
 
-// One entry in the mission selector: its name, the rules it plays by, and the kind of map it builds.
+// One mission in the selector, with its name, the rules it plays by and the kind of map it builds.
 // Keep these in the Missions folder and the selector finds them by itself.
 UCLASS(BlueprintType)
 class RAVENWATCH_API UMissionDefinition : public UPrimaryDataAsset
@@ -39,11 +39,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Display)
 	bool bShowInSelector = true;
 
-	// The rules: what wins and loses, waves, ambushes
+	// The rules it plays by, like what wins and loses, waves and ambushes
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Mission)
 	TSoftClassPtr<ARavenGameMode> GameMode;
 
-	// The map: layout, size, chunks and what gets spawned
+	// The map it builds, from the layout and size to the chunks and what gets spawned
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Mission)
 	TObjectPtr<ULevelGenPreset> LevelPreset;
 
@@ -51,7 +51,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Mission)
 	int32 FixedSeed = 0;
 
-	// On: once this mission is complete, Next Mission follows in a new area grown onto the same map.
+	// Once this mission is complete, Next Mission follows in a new area grown onto the same map.
 	// Next Mission can chain on again, so any number of missions can share one map.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Chain)
 	bool bChainNextMission = false;
