@@ -23,7 +23,9 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
-
-	// Add effect actors, projectiles, or traces here for the abilities. This class owns the ability-specific behavior.
-	
+	virtual void BuildUpgradeTree() override;
+	virtual void OnUpgradeStateChanged(
+		const FToolUpgradeNode& Node,
+		bool bIsUnlocked,
+		bool bIsActive) override;
 };

@@ -45,8 +45,7 @@ bool UToolControllerComponent::AddTool(APlayerToolBase* NewTool)
 bool UToolControllerComponent::TryEquipToolInSlot(int32 ToolSlotIndex, APlayerToolBase* NewTool)
 {
 	if ((ToolSlotIndex != 1 && ToolSlotIndex != 2) ||
-		!IsValid(NewTool) ||
-		!AddTool(NewTool))
+		!IsValid(NewTool))
 	{
 		return false;
 	}
@@ -55,6 +54,26 @@ bool UToolControllerComponent::TryEquipToolInSlot(int32 ToolSlotIndex, APlayerTo
 		(ToolSlotIndex == 2 && EquippedToolOne == NewTool))
 	{
 		return false;
+	}
+
+	APlayerToolBase* ExistingTool =
+		ToolSlotIndex == 1
+		? EquippedToolOne.Get()
+		: EquippedToolTwo.Get();
+
+	if (ExistingTool == NewTool)
+	{
+		return true;
+	}
+
+	if (!AddTool(NewTool))
+	{
+		return false;
+	}
+
+	if (IsValid(ExistingTool))
+	{
+		ExistingTool->SetToolEquipped(false);
 	}
 
 	if (ToolSlotIndex == 1)
@@ -66,6 +85,7 @@ bool UToolControllerComponent::TryEquipToolInSlot(int32 ToolSlotIndex, APlayerTo
 		EquippedToolTwo = NewTool;
 	}
 
+	NewTool->SetToolEquipped(true);
 	return true;
 }
 
@@ -99,6 +119,7 @@ bool UToolControllerComponent::UnequipToolOne()
 		return false;
 	}
 
+	EquippedToolOne->SetToolEquipped(false);
 	EquippedToolOne = nullptr;
 	return true;
 }
@@ -110,6 +131,7 @@ bool UToolControllerComponent::UnequipToolTwo()
 		return false;
 	}
 
+	EquippedToolTwo->SetToolEquipped(false);
 	EquippedToolTwo = nullptr;
 	return true;
 }

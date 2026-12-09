@@ -20,7 +20,7 @@ const TArray<FToolUpgradeNode>& UToolUpgradeTreeComponent::GetUpgradeNodes() con
 	return UpgradeTreeNodes;
 }
 
-FToolUpgradeNode* UToolUpgradeTreeComponent::GetUpgradeNode(FGuid UpgradeID)
+FToolUpgradeNode* UToolUpgradeTreeComponent::GetUpgradeNode(FName UpgradeID)
 {
 	for (FToolUpgradeNode& Node : UpgradeTreeNodes)
 	{
@@ -33,7 +33,7 @@ FToolUpgradeNode* UToolUpgradeTreeComponent::GetUpgradeNode(FGuid UpgradeID)
 	return nullptr;
 }
 
-const FToolUpgradeNode* UToolUpgradeTreeComponent::GetUpgradeNode(FGuid UpgradeID) const
+const FToolUpgradeNode* UToolUpgradeTreeComponent::GetUpgradeNode(FName UpgradeID) const
 {
 	for (const FToolUpgradeNode& Node : UpgradeTreeNodes)
 	{
@@ -46,7 +46,7 @@ const FToolUpgradeNode* UToolUpgradeTreeComponent::GetUpgradeNode(FGuid UpgradeI
 	return nullptr;
 }
 
-bool UToolUpgradeTreeComponent::CanUnlockUpgrade(FGuid UpgradeID) const
+bool UToolUpgradeTreeComponent::CanUnlockUpgrade(FName UpgradeID) const
 {
 	const FToolUpgradeNode* Node =
 		GetUpgradeNode(UpgradeID);
@@ -57,7 +57,7 @@ bool UToolUpgradeTreeComponent::CanUnlockUpgrade(FGuid UpgradeID) const
 		return false;
 	}
 
-	for (const FGuid& ParentID : Node->ParentUpgradeIDs)
+    for (const FName& ParentID : Node->ParentUpgradeIDs)
 	{
 		if (!IsUpgradeUnlocked(ParentID))
 		{
@@ -68,7 +68,7 @@ bool UToolUpgradeTreeComponent::CanUnlockUpgrade(FGuid UpgradeID) const
 	return true;
 }
 
-bool UToolUpgradeTreeComponent::CanActivateUpgrade(FGuid UpgradeID) const
+bool UToolUpgradeTreeComponent::CanActivateUpgrade(FName UpgradeID) const
 {
 	const FToolUpgradeNode* Node =
 		GetUpgradeNode(UpgradeID);
@@ -94,7 +94,7 @@ bool UToolUpgradeTreeComponent::CanActivateUpgrade(FGuid UpgradeID) const
 	return true;
 }
 
-bool UToolUpgradeTreeComponent::CanDeactivateUpgrade(FGuid UpgradeID) const
+bool UToolUpgradeTreeComponent::CanDeactivateUpgrade(FName UpgradeID) const
 {
 	const FToolUpgradeNode* Node =
 		GetUpgradeNode(UpgradeID);
@@ -105,7 +105,7 @@ bool UToolUpgradeTreeComponent::CanDeactivateUpgrade(FGuid UpgradeID) const
 		Node->bIsActive;
 }
 
-bool UToolUpgradeTreeComponent::IsBlockedByActiveIncompatibleUpgrade(FGuid UpgradeID) const
+bool UToolUpgradeTreeComponent::IsBlockedByActiveIncompatibleUpgrade(FName UpgradeID) const
 {
 	const FToolUpgradeNode* Node =
 		GetUpgradeNode(UpgradeID);
@@ -141,7 +141,7 @@ bool UToolUpgradeTreeComponent::IsBlockedByActiveIncompatibleUpgrade(FGuid Upgra
 	return false;
 }
 
-bool UToolUpgradeTreeComponent::IsUpgradeGroupAvailable(FGuid UpgradeID) const
+bool UToolUpgradeTreeComponent::IsUpgradeGroupAvailable(FName UpgradeID) const
 {
 	const FToolUpgradeNode* Node =
 		GetUpgradeNode(UpgradeID);
@@ -170,7 +170,7 @@ bool UToolUpgradeTreeComponent::IsUpgradeGroupAvailable(FGuid UpgradeID) const
 	return true;
 }
 
-bool UToolUpgradeTreeComponent::UnlockUpgrade(FGuid UpgradeID)
+bool UToolUpgradeTreeComponent::UnlockUpgrade(FName UpgradeID)
 {
 	if (!CanUnlockUpgrade(UpgradeID))
 	{
@@ -208,7 +208,7 @@ bool UToolUpgradeTreeComponent::UnlockUpgrade(FGuid UpgradeID)
 	return true;
 }
 
-bool UToolUpgradeTreeComponent::ActivateUpgrade(FGuid UpgradeID)
+bool UToolUpgradeTreeComponent::ActivateUpgrade(FName UpgradeID)
 {
 	if (!CanActivateUpgrade(UpgradeID))
 	{
@@ -235,7 +235,7 @@ bool UToolUpgradeTreeComponent::ActivateUpgrade(FGuid UpgradeID)
 	return true;
 }
 
-bool UToolUpgradeTreeComponent::DeactivateUpgrade(FGuid UpgradeID)
+bool UToolUpgradeTreeComponent::DeactivateUpgrade(FName UpgradeID)
 {
 	if (!CanDeactivateUpgrade(UpgradeID))
 	{
@@ -262,7 +262,7 @@ bool UToolUpgradeTreeComponent::DeactivateUpgrade(FGuid UpgradeID)
 	return true;
 }
 
-bool UToolUpgradeTreeComponent::ToggleUpgrade(FGuid UpgradeID)
+bool UToolUpgradeTreeComponent::ToggleUpgrade(FName UpgradeID)
 {
 	const FToolUpgradeNode* Node =
 		GetUpgradeNode(UpgradeID);
@@ -280,7 +280,7 @@ bool UToolUpgradeTreeComponent::ToggleUpgrade(FGuid UpgradeID)
 	return ActivateUpgrade(UpgradeID);
 }
 
-bool UToolUpgradeTreeComponent::IsUpgradeUnlocked(FGuid UpgradeID) const
+bool UToolUpgradeTreeComponent::IsUpgradeUnlocked(FName UpgradeID) const
 {
 	const FToolUpgradeNode* Node =
 		GetUpgradeNode(UpgradeID);
@@ -289,7 +289,7 @@ bool UToolUpgradeTreeComponent::IsUpgradeUnlocked(FGuid UpgradeID) const
 		Node->bIsUnlocked;
 }
 
-bool UToolUpgradeTreeComponent::IsUpgradeActive(FGuid UpgradeID) const
+bool UToolUpgradeTreeComponent::IsUpgradeActive(FName UpgradeID) const
 {
 	const FToolUpgradeNode* Node =
 		GetUpgradeNode(UpgradeID);
@@ -298,7 +298,7 @@ bool UToolUpgradeTreeComponent::IsUpgradeActive(FGuid UpgradeID) const
 		Node->bIsActive;
 }
 
-bool UToolUpgradeTreeComponent::AddParentRelationship(FGuid ChildUpgradeID, FGuid ParentUpgradeID)
+bool UToolUpgradeTreeComponent::AddParentRelationship(FName ChildUpgradeID, FName ParentUpgradeID)
 {
 	if (ChildUpgradeID == ParentUpgradeID)
 	{
@@ -323,7 +323,7 @@ bool UToolUpgradeTreeComponent::AddParentRelationship(FGuid ChildUpgradeID, FGui
 	return true;
 }
 
-bool UToolUpgradeTreeComponent::AddIncompatibleRelationship(FGuid UpgradeID, FGuid IncompatibleUpgradeID)
+bool UToolUpgradeTreeComponent::AddIncompatibleRelationship(FName UpgradeID, FName IncompatibleUpgradeID)
 {
 	if (UpgradeID == IncompatibleUpgradeID)
 	{
@@ -355,7 +355,7 @@ bool UToolUpgradeTreeComponent::AddIncompatibleRelationship(FGuid UpgradeID, FGu
 
 bool UToolUpgradeTreeComponent::CreateUpgradeNode(const FToolUpgradeNodeConstructorData& NodeData)
 {
-	if (!NodeData.UpgradeID.IsValid() ||
+    if (NodeData.UpgradeID.IsNone() ||
 		NodeData.UpgradeName.IsNone() ||
 		GetUpgradeNode(NodeData.UpgradeID) != nullptr)
 	{
@@ -420,11 +420,11 @@ bool UToolUpgradeTreeComponent::ValidateUpgradeTree(TArray<FText>& OutErrors) co
 {
 	OutErrors.Empty();
 
-	TSet<FGuid> KnownIDs;
+   TSet<FName> KnownIDs;
 
 	for (const FToolUpgradeNode& Node : UpgradeTreeNodes)
 	{
-		if (!Node.UpgradeID.IsValid())
+      if (Node.UpgradeID.IsNone())
 		{
 			OutErrors.Add(
 				FText::FromString(
@@ -456,7 +456,7 @@ bool UToolUpgradeTreeComponent::ValidateUpgradeTree(TArray<FText>& OutErrors) co
 					TEXT("Only capstone nodes may use an upgrade group.")));
 		}
 
-		for (const FGuid& ParentID : Node.ParentUpgradeIDs)
+     for (const FName& ParentID : Node.ParentUpgradeIDs)
 		{
 			if (ParentID == Node.UpgradeID ||
 				GetUpgradeNode(ParentID) == nullptr)
@@ -467,7 +467,7 @@ bool UToolUpgradeTreeComponent::ValidateUpgradeTree(TArray<FText>& OutErrors) co
 			}
 		}
 
-		for (const FGuid& IncompatibleID :
+      for (const FName& IncompatibleID :
 			Node.IncompatibleUpgradeIDs)
 		{
 			if (IncompatibleID == Node.UpgradeID ||
@@ -481,15 +481,15 @@ bool UToolUpgradeTreeComponent::ValidateUpgradeTree(TArray<FText>& OutErrors) co
 	}
 
 	TFunction<bool(
-		FGuid,
-		TSet<FGuid>&,
-		TSet<FGuid>&)> VisitNode;
+      FName,
+		TSet<FName>&,
+		TSet<FName>&)> VisitNode;
 
 	VisitNode =
 		[this, &VisitNode](
-			FGuid NodeID,
-			TSet<FGuid>& Visiting,
-			TSet<FGuid>& Visited)
+           FName NodeID,
+			TSet<FName>& Visiting,
+			TSet<FName>& Visited)
 		{
 			if (Visiting.Contains(NodeID))
 			{
@@ -513,7 +513,7 @@ bool UToolUpgradeTreeComponent::ValidateUpgradeTree(TArray<FText>& OutErrors) co
 
 			Visiting.Add(NodeID);
 
-			for (const FGuid& ParentID :
+            for (const FName& ParentID :
 				Node->ParentUpgradeIDs)
 			{
 				if (!VisitNode(
@@ -531,8 +531,8 @@ bool UToolUpgradeTreeComponent::ValidateUpgradeTree(TArray<FText>& OutErrors) co
 			return true;
 		};
 
-	TSet<FGuid> Visiting;
-	TSet<FGuid> Visited;
+   TSet<FName> Visiting;
+	TSet<FName> Visited;
 
 	for (const FToolUpgradeNode& Node : UpgradeTreeNodes)
 	{

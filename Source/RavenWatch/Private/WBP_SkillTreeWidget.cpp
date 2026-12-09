@@ -74,7 +74,7 @@ FVector2D UWBP_SkillTreeWidget::PolarToCartesian(float Radius, float AngleDegree
 
 bool UWBP_SkillTreeWidget::ArePrerequisitesMet(const FRavenSkillNodeData& Data) const
 {
-	for (const FGuid& PrereqID : Data.PrerequisiteSkillIDs)
+ for (const FName& PrereqID : Data.PrerequisiteSkillIDs)
 	{
 		const FRavenSpawnedSkillNode* PrereqRef = SpawnedNodes.Find(PrereqID);
 		if (!PrereqRef || !PrereqRef->bUnlocked)
@@ -108,23 +108,55 @@ void UWBP_SkillTreeWidget::RebuildTree()
 
 	for (const FRavenSkillNodeData* Row : AllRows)
 	{
-		if (!Row || Row->SkillID.IsValid() == false)
+        if (!Row || Row->SkillID.IsNone())
 		{
 			continue;
 		}
 
-		UUserWidget* NodeWidget = CreateWidget<UUserWidget>(this, SkillNodeWidgetClass);
+		FRavenSkillNodeData DisplayData = *Row;
+		const FToolUpgradeNode* UpgradeNode = nullptr;
+
+		if (CurrentTool.IsValid())
+		{
+			const UToolUpgradeTreeComponent* UpgradeTree =
+				CurrentTool->GetUpgradeTreeComponent();
+
+			UpgradeNode = UpgradeTree != nullptr
+				? UpgradeTree->GetUpgradeNode(Row->SkillID)
+				: nullptr;
+
+			if (UpgradeNode == nullptr)
+			{
+				UE_LOG(
+					LogTemp,
+					Warning,
+					TEXT("Skill DataTable row %s has no matching tool upgrade node."),
+					*Row->SkillID.ToString());
+				continue;
+			}
+
+			DisplayData.SPCost = UpgradeNode->UpgradeCost;
+			DisplayData.PrerequisiteSkillIDs =
+				UpgradeNode->ParentUpgradeIDs;
+		}
+
+		UUserWidget* NodeWidget =
+			CreateWidget<UUserWidget>(this, SkillNodeWidgetClass);
+
 		if (!NodeWidget)
 		{
 			continue;
 		}
 
-		UCanvasPanelSlot* PanelSlot = NodeCanvas->AddChildToCanvas(NodeWidget);
-		const FVector2D Offset = PolarToCartesian(Row->Radius, Row->AngleDegrees);
+		const FVector2D Offset =
+			PolarToCartesian(Row->Radius, Row->AngleDegrees);
+
+		UCanvasPanelSlot* PanelSlot =
+			NodeCanvas->AddChildToCanvas(NodeWidget);
 
 		if (PanelSlot)
 		{
-			// Anchor to the canvas center so Offset is measured from the hub
+			// Anchor to the canvas center so Offset is measured from the hub.
 			PanelSlot->SetAnchors(FAnchors(0.5f, 0.5f));
 			PanelSlot->SetAlignment(FVector2D(0.5f, 0.5f));
 			PanelSlot->SetPosition(Offset);
@@ -132,43 +164,135 @@ void UWBP_SkillTreeWidget::RebuildTree()
 		}
 
 		FRavenSpawnedSkillNode Entry;
-		Entry.Data = *Row;
+		Entry.Data = DisplayData;
 		Entry.Widget = NodeWidget;
 		Entry.LocalCenterOffset = Offset;
-		Entry.bUnlocked = CurrentTool.IsValid() && CurrentTool->UnlockedSkillIDs.Contains(Row->SkillID);
+		Entry.bUnlocked =
+			UpgradeNode != nullptr && UpgradeNode->bIsUnlocked;
+		Entry.bIsActive =
+			UpgradeNode != nullptr && UpgradeNode->bIsActive;
 
 		SpawnedNodes.Add(Row->SkillID, Entry);
-		OnSkillNodeInitialized(NodeWidget, *Row, Entry.bUnlocked);
-		OnSkillNodeStateChanged(NodeWidget, Row->SkillID, Entry.bUnlocked);
+		OnSkillNodeInitialized(
+			NodeWidget,
+			Entry.Data,
+			Entry.bUnlocked);
+		OnSkillNodeStateChanged(
+			NodeWidget,
+			Row->SkillID,
+			Entry.bUnlocked);
+		OnSkillNodeActivationChanged(
+			NodeWidget,
+			Row->SkillID,
+			Entry.bIsActive);
 	}
 
 	RefreshLines();
 }
 
-bool UWBP_SkillTreeWidget::TryUnlockSkill(FGuid SkillID)
+bool UWBP_SkillTreeWidget::TryUnlockSkill(FName SkillID)
 {
-	FRavenSpawnedSkillNode* NodeRef = SpawnedNodes.Find(SkillID);
-	if (!NodeRef || NodeRef->bUnlocked)
+	FRavenSpawnedSkillNode* NodeRef =
+		SpawnedNodes.Find(SkillID);
+
+	if (!NodeRef ||
+		NodeRef->bUnlocked ||
+		!CurrentTool.IsValid())
 	{
 		return false;
 	}
 
-	if (AvailableSP < NodeRef->Data.SPCost || !ArePrerequisitesMet(NodeRef->Data))
+	const UToolUpgradeTreeComponent* UpgradeTree =
+		CurrentTool->GetUpgradeTreeComponent();
+
+	const FToolUpgradeNode* UpgradeNode =
+		UpgradeTree != nullptr
+			? UpgradeTree->GetUpgradeNode(SkillID)
+			: nullptr;
+
+	if (UpgradeNode == nullptr ||
+		UpgradeNode->bIsUnlocked ||
+		AvailableSP < UpgradeNode->UpgradeCost ||
+		!ArePrerequisitesMet(NodeRef->Data))
 	{
 		return false;
 	}
 
-	AvailableSP -= NodeRef->Data.SPCost;
-	NodeRef->bUnlocked = true;
-
-	if (CurrentTool.IsValid())
+	if (CurrentTool->TryUnlockUpgrade(SkillID) !=
+		EToolUpgradeOperationResult::Success)
 	{
-		CurrentTool->SkillPoints = AvailableSP;
-		CurrentTool->UnlockedSkillIDs.Add(SkillID);
+		return false;
 	}
 
-	OnSkillNodeStateChanged(NodeRef->Widget, SkillID, true);
+	AvailableSP -= UpgradeNode->UpgradeCost;
+	CurrentTool->SkillPoints = AvailableSP;
+	CurrentTool->UnlockedSkillIDs.Add(SkillID);
+
+	const FToolUpgradeNode* UpdatedNode =
+		CurrentTool->GetUpgradeTreeComponent()
+			->GetUpgradeNode(SkillID);
+
+	NodeRef->bUnlocked =
+		UpdatedNode != nullptr && UpdatedNode->bIsUnlocked;
+	NodeRef->bIsActive =
+		UpdatedNode != nullptr && UpdatedNode->bIsActive;
+
+	OnSkillNodeStateChanged(
+		NodeRef->Widget,
+		SkillID,
+		NodeRef->bUnlocked);
+	OnSkillNodeActivationChanged(
+		NodeRef->Widget,
+		SkillID,
+		NodeRef->bIsActive);
+
 	RefreshLines();
+	return true;
+}
+
+bool UWBP_SkillTreeWidget::TryToggleSkill(FName SkillID)
+{
+	FRavenSpawnedSkillNode* NodeRef =
+		SpawnedNodes.Find(SkillID);
+
+	if (!NodeRef ||
+		!NodeRef->bUnlocked ||
+		!CurrentTool.IsValid())
+	{
+		return false;
+	}
+
+	const UToolUpgradeTreeComponent* UpgradeTree =
+		CurrentTool->GetUpgradeTreeComponent();
+
+	const FToolUpgradeNode* UpgradeNode =
+		UpgradeTree != nullptr
+		? UpgradeTree->GetUpgradeNode(SkillID)
+		: nullptr;
+
+	if (UpgradeNode == nullptr || !UpgradeNode->bIsToggleable)
+	{
+		return false;
+	}
+
+	if (CurrentTool->TryToggleUpgrade(SkillID) !=
+		EToolUpgradeOperationResult::Success)
+	{
+		return false;
+	}
+
+	const FToolUpgradeNode* UpdatedNode =
+		CurrentTool->GetUpgradeTreeComponent()
+		->GetUpgradeNode(SkillID);
+
+	NodeRef->bIsActive =
+		UpdatedNode != nullptr && UpdatedNode->bIsActive;
+
+	OnSkillNodeActivationChanged(
+		NodeRef->Widget,
+		SkillID,
+		NodeRef->bIsActive);
+
 	return true;
 }
 
@@ -211,13 +335,13 @@ void UWBP_SkillTreeWidget::RefreshLines()
 		const FRavenSpawnedSkillNode& ChildNode = Pair.Value;
 
 		// A node with no prerequisites connects to the hub
-		TArray<FGuid> Parents = ChildNode.Data.PrerequisiteSkillIDs;
+        TArray<FName> Parents = ChildNode.Data.PrerequisiteSkillIDs;
 		if (Parents.IsEmpty())
 		{
-			Parents.Add(FGuid());
+           Parents.Add(NAME_None);
 		}
 
-		for (const FGuid& PrereqID : Parents)
+       for (const FName& PrereqID : Parents)
 		{
 			const FRavenSpawnedSkillNode* ParentNode = SpawnedNodes.Find(PrereqID);
 			const FVector2D Start = ParentNode ? ParentNode->LocalCenterOffset : FVector2D::ZeroVector;

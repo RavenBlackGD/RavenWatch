@@ -20,7 +20,7 @@ struct FRavenSkillNodeData : public FTableRowBase
 	GENERATED_BODY()
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Skill")
-	FGuid SkillID;
+	FName SkillID;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Skill")
 	FText DisplayName;
@@ -45,7 +45,7 @@ struct FRavenSkillNodeData : public FTableRowBase
 
 	// Prerequisite skill IDs (empty = connected to center hub)
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Graph")
-	TArray<FGuid> PrerequisiteSkillIDs;
+	TArray<FName> PrerequisiteSkillIDs;
 };
 
 USTRUCT()
@@ -61,6 +61,7 @@ struct FRavenSpawnedSkillNode
 
 	FVector2D LocalCenterOffset = FVector2D::ZeroVector;
 	bool bUnlocked = false;
+	bool bIsActive = false;
 };
 
 /**
@@ -111,7 +112,10 @@ public:
 	void RebuildTree();
 
 	UFUNCTION(BlueprintCallable, Category = "Skill Tree")
-	bool TryUnlockSkill(FGuid SkillID);
+	bool TryUnlockSkill(FName SkillID);
+
+	UFUNCTION(BlueprintCallable, Category = "Skill Tree")
+	bool TryToggleSkill(FName SkillID);
 
 	UFUNCTION(BlueprintCallable, Category = "Skill Tree")
 	void ResetTree(int32 RefundedSP = 5);
@@ -128,14 +132,17 @@ public:
 	void OnSkillNodeInitialized(UUserWidget* NodeWidget, const FRavenSkillNodeData& NodeData, bool bIsUnlocked);
 
 	UFUNCTION(BlueprintImplementableEvent, Category = "Skill Tree")
-	void OnSkillNodeStateChanged(UUserWidget* NodeWidget, FGuid SkillID, bool bIsUnlocked);
+	void OnSkillNodeStateChanged(UUserWidget* NodeWidget, FName SkillID, bool bIsUnlocked);
+
+	UFUNCTION(BlueprintImplementableEvent, Category = "Skill Tree")
+	void OnSkillNodeActivationChanged(UUserWidget* NodeWidget, FName SkillID, bool bIsActive);
 
 protected:
 	void RefreshHubIcon();
 
 private:
 	UPROPERTY()
-	TMap<FGuid, FRavenSpawnedSkillNode> SpawnedNodes;
+	TMap<FName, FRavenSpawnedSkillNode> SpawnedNodes;
 
 	// Connector line images spawned inside NodeCanvas
 	UPROPERTY()

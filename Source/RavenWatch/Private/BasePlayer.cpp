@@ -1098,10 +1098,20 @@ void ABasePlayer::InputTool2Ability1()
 	}
 }
 
+void ABasePlayer::InputTool2Ability1Released()
+{
+	UE_LOG(LogTemp, Log, TEXT("BasePlayer: InputTool2Ability1Released called. Not currently implemented."));
+}
+
 void ABasePlayer::InputTool2Ability2()
 {
 	if (ToolController)
 	{
 		ToolController->UseToolTwoAbility(2);
 	}
+}
+
+void ABasePlayer::InputTool2Ability2Released()
+{
+	UE_LOG(LogTemp, Log, TEXT("BasePlayer: InputTool2Ability2Released called. Not currently implemented."));
 }

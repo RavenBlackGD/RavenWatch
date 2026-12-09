@@ -10,7 +10,7 @@
 
 DECLARE_MULTICAST_DELEGATE_ThreeParams(
 	FOnUpgradeNodeStateChanged,
-	FGuid NodeID,
+	FName NodeID,
 	bool bIsUnlocked,
 	bool bIsActive);
 
@@ -32,7 +32,7 @@ enum class EToolUpgradeGroup : uint8
 
 struct FToolUpgradeNodeConstructorData
 {
-	FGuid UpgradeID;
+    FName UpgradeID;
 	FName UpgradeName;
 	FText UpgradeDescription;
 	TObjectPtr<UTexture2D> UpgradeIcon = nullptr;
@@ -41,8 +41,8 @@ struct FToolUpgradeNodeConstructorData
 	EToolUpgradeGroup UpgradeGroup = EToolUpgradeGroup::None;
 
 	int32 UpgradeCost = 0;
-	TArray<FGuid> ParentUpgradeIDs;
-	TArray<FGuid> IncompatibleUpgradeIDs;
+ TArray<FName> ParentUpgradeIDs;
+	TArray<FName> IncompatibleUpgradeIDs;
 	TArray<FAttributeModifier> UpgradeModifiers;
 
 	bool bIsToggleable = false;
@@ -54,7 +54,7 @@ struct FToolUpgradeState
 	GENERATED_BODY()
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
-	FGuid UpgradeID;
+    FName UpgradeID;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	bool bIsUnlocked = false;
@@ -76,15 +76,15 @@ struct FToolUpgradeNode
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tool Upgrade Node")
 	TObjectPtr<UTexture2D> UpgradeIcon = nullptr;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tool Upgrade Node")
-	FGuid UpgradeID;
+    FName UpgradeID;
 
 	// Upgrade Tree Relationships to draw the tree in the UI and to determine if an upgrade can be unlocked
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Tool Upgrade Node")
-	TArray<FGuid> ParentUpgradeIDs;
+ TArray<FName> ParentUpgradeIDs;
 
 	// Incompatible Upgrades, used to determine if an upgrade can be activated
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tool Upgrade Node")
-	TArray<FGuid> IncompatibleUpgradeIDs;
+   TArray<FName> IncompatibleUpgradeIDs;
 
 	// Upgrade type enum used to determine frame style in UI and to determine if the upgrade is a capstone upgrade
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tool Upgrade Node")
@@ -136,8 +136,8 @@ struct FToolUpgradeNode
 		, UpgradeIcon(InUpgradeIcon)
 		, UpgradeType(InUpgradeType)
 		, UpgradeCost(InUpgradeCost)
-		, UpgradeModifiers(InUpgradeModifiers)
 		, bIsToggleable(IsToggleable)
+		, UpgradeModifiers(InUpgradeModifiers)
 	{
 		if (bIsToggleable)
 		{
@@ -146,7 +146,7 @@ struct FToolUpgradeNode
 	}
 
 	// Add a parent upgrade ID to the node
-	void AddParentUpgrade(FGuid ParentUpgradeID)
+    void AddParentUpgrade(FName ParentUpgradeID)
 	{
 		if (!ParentUpgradeIDs.Contains(ParentUpgradeID))
 		{
@@ -214,33 +214,33 @@ public:
 	const TArray<FToolUpgradeNode>& GetUpgradeNodes() const;
 
 	// Returns a pointer to the upgrade node with the specified UpgradeID, or nullptr if not found
-	FToolUpgradeNode* GetUpgradeNode(FGuid UpgradeID);
-	const FToolUpgradeNode* GetUpgradeNode(FGuid UpgradeID) const;
+  FToolUpgradeNode* GetUpgradeNode(FName UpgradeID);
+	const FToolUpgradeNode* GetUpgradeNode(FName UpgradeID) const;
 
 	// State checking functions for upgrades, used to determine if an upgrade can be unlocked, activated, or deactivated
-	bool CanUnlockUpgrade(FGuid UpgradeID) const;
-	bool CanActivateUpgrade(FGuid UpgradeID) const;
-	bool CanDeactivateUpgrade(FGuid UpgradeID) const;
+   bool CanUnlockUpgrade(FName UpgradeID) const;
+	bool CanActivateUpgrade(FName UpgradeID) const;
+	bool CanDeactivateUpgrade(FName UpgradeID) const;
 
 	// State changing functions for upgrades, used to unlock, activate, or deactivate an upgrade
-	bool UnlockUpgrade(FGuid UpgradeID);
-	bool ActivateUpgrade(FGuid UpgradeID);
-	bool DeactivateUpgrade(FGuid UpgradeID);
-	bool ToggleUpgrade(FGuid UpgradeID);
+    bool UnlockUpgrade(FName UpgradeID);
+	bool ActivateUpgrade(FName UpgradeID);
+	bool DeactivateUpgrade(FName UpgradeID);
+	bool ToggleUpgrade(FName UpgradeID);
 
 	// State checking functions for upgrades, used to determine if an upgrade is unlocked or active, or if it is blocked by an active incompatible upgrade
-	bool IsUpgradeUnlocked(FGuid UpgradeID) const;
-	bool IsUpgradeActive(FGuid UpgradeID) const;
-	bool IsBlockedByActiveIncompatibleUpgrade(FGuid UpgradeID) const;
-	bool IsUpgradeGroupAvailable(FGuid UpgradeID) const;
+  bool IsUpgradeUnlocked(FName UpgradeID) const;
+	bool IsUpgradeActive(FName UpgradeID) const;
+	bool IsBlockedByActiveIncompatibleUpgrade(FName UpgradeID) const;
+	bool IsUpgradeGroupAvailable(FName UpgradeID) const;
 
 	// Functions to add relationships between upgrades, used to build the upgrade tree and set up parent-child relationships and incompatible upgrades
 	bool AddParentRelationship(
-		FGuid ChildUpgradeID,
-		FGuid ParentUpgradeID);
+       FName ChildUpgradeID,
+		FName ParentUpgradeID);
 	bool AddIncompatibleRelationship(
-		FGuid UpgradeID,
-		FGuid IncompatibleUpgradeID);
+        FName UpgradeID,
+		FName IncompatibleUpgradeID);
 
 	// Function to create a new upgrade node in the upgrade tree
 	bool CreateUpgradeNode(

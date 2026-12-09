@@ -125,6 +125,9 @@ public:
 	// Should be called in BeginPlay or after spawning the tool.
 	virtual void InitializeTool();
 
+	// Called when the tool is equipped or unequipped by the player
+	void SetToolEquipped(bool bIsEquipped);
+
 	// returns the tool data for this tool
 	virtual FPlayerToolData GetToolData() const override { return ToolData; }
 
@@ -147,7 +150,7 @@ public:
 	// skill tree shown when this tool is equipped
 	virtual UDataTable* GetSkillTreeDataTable() const override { return SkillTreeDataTable; }
 	virtual TSoftObjectPtr<UTexture2D> GetSkillTreeHubIcon() const override { return SkillTreeHubIcon; }
-	
+
 	// Initializes this tool's child-defined upgrade tree once.
 	void InitializeUpgradeTree();
 
@@ -158,8 +161,8 @@ public:
 	}
 
 	// Generic state operations. Currency validation and spending remain the controller's responsibility.
-	EToolUpgradeOperationResult TryUnlockUpgrade(FGuid UpgradeID);
-	EToolUpgradeOperationResult TryToggleUpgrade(FGuid UpgradeID);
+	EToolUpgradeOperationResult TryUnlockUpgrade(FName UpgradeID);
+	EToolUpgradeOperationResult TryToggleUpgrade(FName UpgradeID);
 
 	// Child classes define their own nodes and relationships.
 	virtual void BuildUpgradeTree();
@@ -176,13 +179,14 @@ public:
 
 	// skills already unlocked on this tool
 	UPROPERTY(BlueprintReadOnly, Category = "Skill Tree")
-	TSet<FGuid> UnlockedSkillIDs;
+	TSet<FName> UnlockedSkillIDs;
 
 	FOnUpgradeTreeChanged OnUpgradeTreeChanged;
 
 protected:
 	// Called when the game starts or when spawned
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	void EnsureAbilityAttributes();
 
@@ -192,6 +196,26 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Player Tool|Upgrade Tree")
 	TObjectPtr<UToolUpgradeTreeComponent> UpgradeTreeComponent = nullptr;
 
+	bool AddUpgradeNode(const FToolUpgradeNodeConstructorData& NodeData);
+
+protected:
+	virtual void OnUpgradeStateChanged(
+		const FToolUpgradeNode& Node,
+		bool bIsUnlocked,
+		bool bIsActive);
+
 private:
+	void HandleUpgradeNodeStateChanged(
+		FName UpgradeID,
+		bool bIsUnlocked,
+		bool bIsActive);
+
+	bool ApplyUpgradeModifiers(const FToolUpgradeNode& Node);
+	void RemoveUpgradeModifiers(FName UpgradeID);
+
+	UPROPERTY()
+	TMap<FName, FGuid> AppliedUpgradeEffectHandles;
+
 	bool bUpgradeTreeInitialized = false;
+	bool bIsToolEquipped = false;
 };
