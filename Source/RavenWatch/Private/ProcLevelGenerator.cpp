@@ -9,6 +9,10 @@
 #include "MissionDefinition.h"
 #include "ChainGate.h"
 #include "ChunkSideStub.h"
+#include "ChunkThemeKit.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
+#include "Components/StaticMeshComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/LevelStreamingDynamic.h"
@@ -1419,6 +1423,14 @@ void AProcLevelGenerator::FinishLoading()
         UE_LOG(LogTemp, Warning, TEXT("ProcLevelGenerator: %d chunks still not visible after %.1fs. Placing spawns anyway."), NotVisible, Now - ChunkWaitStart);
     }
 
+    // A chunk that turned visible this check may not answer traces yet, so everything gets one more check before the edges are tested
+    if (!bChunksSettled)
+    {
+        bChunksSettled = true;
+        GetWorldTimerManager().SetTimer(NavTimer, this, &AProcLevelGenerator::FinishLoading, Map.NavCheckInterval, false);
+        return;
+    }
+    bChunksSettled = false;
     ChunkWaitStart = -1.0f;
 
     UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: Seed %d, %d chunks loaded."), UsedSeed, LoadedChunks.Num());
@@ -1428,6 +1440,9 @@ void AProcLevelGenerator::FinishLoading()
 
     // With every neighbour in, walls on a chunk's edge can tell whether they face open ground
     ShowEdgeFronts();
+
+    // Sidewalks that meet across a chunk edge with their fronts out of line get a slab joining them
+    JoinWalkEnds();
 
     // Every chunk's markers exist now. Place the mission's actors before the mission counts them.
     // Later areas wait for SpawnArea, when their mission starts.
@@ -1828,7 +1843,9 @@ void AProcLevelGenerator::PlaceBlockedStreets()
 void AProcLevelGenerator::ShowEdgeFronts()
 {
     // Every edge front is checked before any is shown, so one front's sidewalk can't block the next one's check
+    TArray<AChunkEdgeFront*> All;
     TArray<AChunkEdgeFront*> Clear;
+    TArray<AChunkEdgeFront*> WalkClear;
     int32 Total = 0;
     for (const TPair<FIntPoint, TWeakObjectPtr<ULevelStreamingDynamic>>& Pair : CellLevels)
     {
@@ -1846,9 +1863,17 @@ void AProcLevelGenerator::ShowEdgeFronts()
                 continue;
             }
             ++Total;
-            if (Edge->IsClear())
+            All.Add(Edge);
+            const bool bClear = Edge->IsClear();
+            if (bClear)
             {
                 Clear.Add(Edge);
+            }
+
+            // The sidewalk only needs its own strip, so it can show when the fronts stay bare
+            if (bClear || Edge->IsWalkClear())
+            {
+                WalkClear.Add(Edge);
             }
         }
     }
@@ -1857,8 +1882,384 @@ void AProcLevelGenerator::ShowEdgeFronts()
     {
         Edge->Show();
     }
+    for (AChunkEdgeFront* Edge : WalkClear)
+    {
+        Edge->ShowWalk();
+    }
+    JoinEdgeWalks(WalkClear);
+    CapEdgeWalks(All, WalkClear);
 
-    UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: %d of %d edge fronts face open ground and are shown."), Clear.Num(), Total);
+    UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: %d of %d edge fronts face open ground and are shown, %d sidewalks shown."), Clear.Num(), Total, WalkClear.Num());
+}
+
+void AProcLevelGenerator::JoinEdgeWalks(const TArray<AChunkEdgeFront*>& Fronts) const
+{
+    // The box round a front's shown sidewalk pieces
+    auto WalkBounds = [](const AChunkEdgeFront* Front)
+    {
+        FBox Box(ForceInit);
+        for (const AActor* Piece : Front->WalkPieces)
+        {
+            if (IsValid(Piece))
+            {
+                Box += Piece->GetComponentsBoundingBox();
+            }
+        }
+        return Box;
+    };
+
+    int32 Joined = 0;
+    for (int32 I = 0; I < Fronts.Num(); ++I)
+    {
+        for (int32 J = I + 1; J < Fronts.Num(); ++J)
+        {
+            const AChunkEdgeFront* A = Fronts[I];
+            const AChunkEdgeFront* B = Fronts[J];
+            const UChunkThemeKit* Kit = A->Kit ? A->Kit.Get() : B->Kit.Get();
+            const FVector NormalA = A->GetActorForwardVector();
+            const FVector NormalB = B->GetActorForwardVector();
+            if (Kit == nullptr || Kit->InnerCorner == nullptr || FMath::Abs(FVector::DotProduct(NormalA, NormalB)) > 0.1f)
+            {
+                continue;
+            }
+            const FBox BoxA = WalkBounds(A);
+            const FBox BoxB = WalkBounds(B);
+            if (!BoxA.IsValid || !BoxB.IsValid)
+            {
+                continue;
+            }
+
+            // Each wall stands at the back of its sidewalk, and the corner is where the two walls cross
+            const float WallA = FVector::DotProduct(BoxA.GetCenter(), NormalA) - FVector::DotProduct(BoxA.GetExtent(), NormalA.GetAbs());
+            const float WallB = FVector::DotProduct(BoxB.GetCenter(), NormalB) - FVector::DotProduct(BoxB.GetExtent(), NormalB.GetAbs());
+            FVector Corner = NormalA * WallA + NormalB * WallB;
+            Corner.Z = FMath::Min(BoxA.Min.Z, BoxB.Min.Z) - Kit->InnerCorner->GetBoundingBox().Min.Z;
+
+            // Both sidewalks reach the corner, each lying out in front of the other's wall, so they meet inside it
+            const float Tolerance = A->WalkDepth * 0.1f;
+            if (!BoxA.ExpandBy(Tolerance).IsInsideXY(Corner) || !BoxB.ExpandBy(Tolerance).IsInsideXY(Corner)
+                || FVector::DotProduct(BoxB.GetCenter() - Corner, NormalA) <= 0.0f || FVector::DotProduct(BoxA.GetCenter() - Corner, NormalB) <= 0.0f)
+            {
+                continue;
+            }
+
+            // Scaled like the dressed corners, so the outer one spans the sidewalk's depth
+            const float CornerScale = Kit->OuterCorner ? A->WalkDepth / Kit->OuterCorner->GetBoundingBox().Max.X : 1.0f;
+            const float InnerLength = Kit->InnerCorner->GetBoundingBox().Max.X * CornerScale;
+            const FRotator Frame = FVector::CrossProduct(NormalA, NormalB).Z > 0.0f ? FRotationMatrix::MakeFromXY(NormalA, NormalB).Rotator() : FRotationMatrix::MakeFromXY(NormalB, NormalA).Rotator();
+            SpawnWalkPiece(Kit->InnerCorner, Corner, Frame, FVector(CornerScale, CornerScale, 1.0f), nullptr);
+
+            // Each sidewalk runs away from the corner along the other's normal, and gives the corner piece its first stretch
+            const TPair<const AChunkEdgeFront*, FVector> Sides[] = { { A, NormalB }, { B, NormalA } };
+            for (const TPair<const AChunkEdgeFront*, FVector>& Side : Sides)
+            {
+                const FVector Along = Side.Value;
+                for (AActor* Piece : Side.Key->WalkPieces)
+                {
+                    if (!IsValid(Piece))
+                    {
+                        continue;
+                    }
+                    const FBox Box = Piece->GetComponentsBoundingBox();
+                    const float Reach = FVector::DotProduct(Box.GetExtent(), Along.GetAbs());
+                    const float Near = FVector::DotProduct(Box.GetCenter() - Corner, Along) - Reach;
+                    const float Far = Near + Reach * 2.0f;
+                    if (Near >= InnerLength - 1.0f)
+                    {
+                        continue;
+                    }
+                    Piece->SetActorHiddenInGame(true);
+                    Piece->SetActorEnableCollision(false);
+
+                    // A piece running on past the corner piece comes back shortened to start where it ends, its far end kept where it was
+                    AStaticMeshActor* MeshPiece = Cast<AStaticMeshActor>(Piece);
+                    if (MeshPiece == nullptr || Far <= InnerLength + 1.0f)
+                    {
+                        continue;
+                    }
+                    const FTransform& Transform = Piece->GetActorTransform();
+                    int32 Axis = 0;
+                    for (int32 K = 1; K < 3; ++K)
+                    {
+                        if (FMath::Abs(FVector::DotProduct(Transform.GetUnitAxis(EAxis::Type(K + 1)), Along)) > FMath::Abs(FVector::DotProduct(Transform.GetUnitAxis(EAxis::Type(Axis + 1)), Along)))
+                        {
+                            Axis = K;
+                        }
+                    }
+                    const float Shrink = (Far - InnerLength) / (Far - Near);
+                    const float Pivot = FVector::DotProduct(Transform.GetLocation() - Corner, Along);
+                    FVector Scale = Transform.GetScale3D();
+                    Scale[Axis] *= Shrink;
+                    UStaticMeshComponent* Component = MeshPiece->GetStaticMeshComponent();
+                    SpawnWalkPiece(Component->GetStaticMesh(), Transform.GetLocation() + Along * (1.0f - Shrink) * (Far - Pivot), Transform.Rotator(), Scale, Component->GetMaterial(0));
+                }
+            }
+            ++Joined;
+        }
+    }
+
+    UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: %d inner corners placed where edge front sidewalks meet."), Joined);
+}
+
+void AProcLevelGenerator::CapEdgeWalks(const TArray<AChunkEdgeFront*>& Fronts, const TArray<AChunkEdgeFront*>& Shown) const
+{
+    // The box round a front's sidewalk pieces, hidden ones included
+    auto WalkBounds = [](const AChunkEdgeFront* Front)
+    {
+        FBox Box(ForceInit);
+        for (const AActor* Piece : Front->WalkPieces)
+        {
+            if (IsValid(Piece))
+            {
+                Box += Piece->GetComponentsBoundingBox(true);
+            }
+        }
+        return Box;
+    };
+
+    int32 Capped = 0;
+    for (const AChunkEdgeFront* Front : Fronts)
+    {
+        const UChunkThemeKit* Kit = Front->Kit;
+        const FBox Box = WalkBounds(Front);
+        if (Shown.Contains(Front) || Kit == nullptr || Kit->WalkCap == nullptr || !Box.IsValid)
+        {
+            continue;
+        }
+        const FVector Normal = Front->GetActorForwardVector();
+        const float Wall = FVector::DotProduct(Box.GetCenter(), Normal) - FVector::DotProduct(Box.GetExtent(), Normal.GetAbs());
+        const FBox CapBox = Kit->WalkCap->GetBoundingBox();
+
+        for (const float Sign : { -1.0f, 1.0f })
+        {
+            // The start of this hidden sidewalk on the wall line, looking along the wall into it
+            const FVector Dir = Front->GetActorRightVector() * Sign;
+            FVector End = Box.GetCenter() - Dir * FVector::DotProduct(Box.GetExtent(), Dir.GetAbs());
+            End += Normal * (Wall - FVector::DotProduct(End, Normal));
+
+            // A sidewalk stops here when its top is found just behind the start and a sidewalk's width further back, low enough not to be a building
+            const float Floor = Box.Min.Z;
+            auto IsWalkTop = [&](const FVector& At)
+            {
+                FHitResult Hit;
+                return GetWorld()->LineTraceSingleByObjectType(Hit, FVector(At.X, At.Y, Floor + Kit->SidewalkHeight * 3.0f), FVector(At.X, At.Y, Floor - 1.0f), FCollisionObjectQueryParams(ECC_WorldStatic))
+                    && Hit.ImpactPoint.Z >= Floor + Kit->SidewalkHeight * 0.5f && Hit.ImpactPoint.Z <= Floor + Kit->SidewalkHeight * 2.0f;
+            };
+            const FVector Behind = End - Dir * Front->WalkDepth * 0.1f + Normal * Kit->SidewalkWidth * 0.5f;
+            if (!IsWalkTop(Behind) || !IsWalkTop(Behind - Dir * Kit->SidewalkWidth))
+            {
+                continue;
+            }
+
+            // The cap needs the road clear from half a sidewalk out from the wall, past the facade's pillars, like a join does
+            const FQuat Frame = FRotationMatrix::MakeFromXY(Normal, Dir).ToQuat();
+            const float Near = Kit->SidewalkWidth * 0.5f;
+            const FVector Half((CapBox.Max.X - Near) * 0.5f, CapBox.GetExtent().Y, Front->WalkDepth * 0.5f);
+            const FVector Centre = End + Frame.RotateVector(FVector((CapBox.Max.X + Near) * 0.5f, CapBox.GetCenter().Y, 0.0f)) + FVector::UpVector * (Kit->SidewalkHeight * 2.0f + Half.Z);
+            if (GetWorld()->OverlapAnyTestByObjectType(Centre, Frame, FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionShape::MakeBox(Half)))
+            {
+                continue;
+            }
+
+            // Mirrored where its +Y would run back along this sidewalk instead of out past its end
+            const bool bMirror = FVector::CrossProduct(Normal, Dir).Z < 0.0f;
+            End.Z = Box.Min.Z - CapBox.Min.Z;
+            SpawnWalkPiece(Kit->WalkCap, End, FRotationMatrix::MakeFromXY(Normal, bMirror ? -Dir : Dir).Rotator(), FVector(1.0f, bMirror ? -1.0f : 1.0f, 1.0f), nullptr);
+            ++Capped;
+        }
+    }
+
+    UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: %d edge front sidewalks capped where the next stretch stays hidden."), Capped);
+}
+
+void AProcLevelGenerator::JoinWalkEnds()
+{
+    // Every sidewalk end is gathered first, so each one can look for its partner in the next chunk
+    TArray<AChunkWalkEnd*> Ends;
+    for (const TPair<FIntPoint, TWeakObjectPtr<ULevelStreamingDynamic>>& Pair : CellLevels)
+    {
+        const ULevel* Level = Pair.Value.IsValid() ? Pair.Value->GetLoadedLevel() : nullptr;
+        if (Level == nullptr)
+        {
+            continue;
+        }
+        for (AActor* Actor : Level->Actors)
+        {
+            AChunkWalkEnd* End = Cast<AChunkWalkEnd>(Actor);
+            if (End && End->Kit && End->SlabMesh)
+            {
+                Ends.Add(End);
+            }
+        }
+    }
+
+    int32 Joined = 0;
+    for (const AChunkWalkEnd* Behind : Ends)
+    {
+        const FVector Out = Behind->Out();
+        const FVector Road = Behind->Road();
+        // Ends less than half a curb apart are on the same line
+        const float Tolerance = Behind->CurbWidth * 0.5f;
+        // The edge line runs the length of the map, so the partner is the one nearest across it
+        TOptional<float> Nearest;
+        for (const AChunkWalkEnd* Ahead : Ends)
+        {
+            // The next chunk's sidewalk coming back the other way along the same edge, with its road on the same side
+            const FVector Delta = Ahead->GetActorLocation() - Behind->GetActorLocation();
+            if (Ahead == Behind || FVector::DotProduct(Ahead->Out(), Out) > -0.9f || FVector::DotProduct(Ahead->Road(), Road) < 0.9f
+                || FMath::Abs(FVector::DotProduct(Delta, Out)) > Tolerance)
+            {
+                continue;
+            }
+            const float Step = FVector::DotProduct(Delta, Road);
+            if (!Nearest.IsSet() || FMath::Abs(Step) < FMath::Abs(Nearest.GetValue()))
+            {
+                Nearest = Step;
+            }
+        }
+
+        // Its front stands further out into the road, so this sidewalk runs into its wall. The other way round, that end does the joining.
+        if (Nearest.IsSet() && Nearest.GetValue() > Tolerance && Nearest.GetValue() <= Behind->Kit->WalkJoinMaxStep && PlaceWalkJoin(*Behind, Nearest.GetValue()))
+        {
+            ++Joined;
+        }
+    }
+
+    UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: %d of %d sidewalk ends joined to the next chunk's sidewalk."), Joined, Ends.Num());
+}
+
+bool AProcLevelGenerator::PlaceWalkJoin(const AChunkWalkEnd& End, float Step) const
+{
+    const UChunkThemeKit* Kit = End.Kit;
+    const FVector Out = End.Out();
+    const FVector Road = End.Road();
+    const FVector Base = End.GetActorLocation();
+    const float Depth = End.Depth;
+    const float CurbWidth = End.CurbWidth;
+    const float Height = Kit->SidewalkHeight;
+
+    // Across the road, from this sidewalk's curb line to the next one's road edge, and back from the chunk's edge by a sidewalk's depth
+    const float Near = Depth - CurbWidth;
+    const float Far = Step + Depth;
+    const FRotator Frame = FRotationMatrix::MakeFromXY(Out, Road).Rotator();
+
+    // Anything standing on the road there means the chunks were never meant to meet like this. The box keeps a curb's width off the edge, where the next block's wall and pillars stand.
+    const FVector BoxCentre = Base + Road * (Near + Far) * 0.5f - Out * (Depth + CurbWidth) * 0.5f + FVector::UpVector * (Height * 2.0f + Depth * 0.5f);
+    const FVector BoxHalf((Depth - CurbWidth) * 0.5f, (Far - Near) * 0.5f, Depth * 0.5f);
+    if (GetWorld()->OverlapAnyTestByObjectType(BoxCentre, Frame.Quaternion(), FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionShape::MakeBox(BoxHalf)))
+    {
+        return false;
+    }
+
+    // A step the jog piece was built for gets that piece alone, bending this sidewalk's curb out to the next one's
+    if (Kit->WalkJog && FMath::Abs(Step - Kit->WalkJogStep) <= CurbWidth * 0.5f)
+    {
+        // Its X runs toward the road and its Y back from the edge, mirrored where that would turn it face down
+        const bool bMirror = FVector::CrossProduct(Road, -Out).Z < 0.0f;
+        SpawnWalkPiece(Kit->WalkJog, Base, FRotationMatrix::MakeFromXY(Road, bMirror ? Out : -Out).Rotator(), FVector(1.0f, bMirror ? -1.0f : 1.0f, 1.0f), nullptr);
+        for (AActor* Piece : End.EndCurb)
+        {
+            if (Piece)
+            {
+                Piece->SetActorHiddenInGame(true);
+                Piece->SetActorEnableCollision(false);
+            }
+        }
+        return true;
+    }
+
+    // Corner pieces are scaled so the outer one spans the sidewalk's depth, like the dressed ones. The inner one reaches as far past it as it was built to.
+    const float CornerScale = Kit->OuterCorner ? Depth / Kit->OuterCorner->GetBoundingBox().Max.X : 1.0f;
+    const float InnerLength = Kit->InnerCorner ? Kit->InnerCorner->GetBoundingBox().Max.X * CornerScale : 0.0f;
+    // The outer corner turns the curb round the next block's front, where the step clears this sidewalk's slab
+    const bool bOuter = Kit->OuterCorner && Step >= Near;
+    // The inner corner bends this sidewalk into the join, where the step holds it short of the outer corner
+    const bool bInner = bOuter && Kit->InnerCorner && Step >= InnerLength && End.EndWalk.Num() > 0;
+
+    // A corner's X and Y run out along the two fronts' normals, turned so it stays face up
+    auto CornerFrame = [](const FVector& A, const FVector& B)
+    {
+        return FVector::CrossProduct(A, B).Z > 0.0f ? FRotationMatrix::MakeFromXY(A, B).Rotator() : FRotationMatrix::MakeFromXY(B, A).Rotator();
+    };
+
+    // Straight part, from the end of this sidewalk's slab or its inner corner, to the outer corner or the next sidewalk's road edge
+    const float From = bInner ? InnerLength : Near;
+    const float To = bOuter ? Step : Far;
+    const float SlabAlong = Depth - CurbWidth;
+    const float SlabAcross = (bOuter ? To : To - CurbWidth) - From;
+    if (SlabAcross > 1.0f)
+    {
+        const FVector SlabSize = End.SlabMesh->GetBoundingBox().GetSize();
+        const FVector SlabCentre = Base + Road * (From + SlabAcross * 0.5f) - Out * SlabAlong * 0.5f + FVector::UpVector * Height * 0.5f;
+        SpawnWalkPiece(End.SlabMesh, SlabCentre, Frame, FVector(SlabAlong / SlabSize.X, SlabAcross / SlabSize.Y, Height / SlabSize.Z), Kit->SidewalkMaterial);
+    }
+
+    // Curbs face the road along their X and run along their Y, like the dressed ones
+    if (Kit->Curb)
+    {
+        const float CurbLength = Kit->Curb->GetBoundingBox().GetSize().Y;
+        // Along the join's road side
+        if (To - From > 1.0f)
+        {
+            const FVector Front = Base + Road * (From + To) * 0.5f - Out * (Depth - CurbWidth * 0.5f);
+            SpawnWalkPiece(Kit->Curb, Front, FRotationMatrix::MakeFromX(-Out).Rotator(), FVector(1.0f, (To - From) / CurbLength, 1.0f), nullptr);
+        }
+        // Without an outer corner, carrying the next sidewalk's curb line up to the edge
+        if (!bOuter)
+        {
+            const FVector Side = Base + Road * (Far - CurbWidth * 0.5f) - Out * SlabAlong * 0.5f;
+            SpawnWalkPiece(Kit->Curb, Side, FRotationMatrix::MakeFromX(Road).Rotator(), FVector(1.0f, SlabAlong / CurbLength, 1.0f), nullptr);
+        }
+    }
+
+    // The outer corner stands on the next block's front corner, the inner one where this sidewalk's front meets that block's side
+    if (bOuter)
+    {
+        SpawnWalkPiece(Kit->OuterCorner, Base + Road * Step, CornerFrame(-Out, Road), FVector(CornerScale, CornerScale, 1.0f), nullptr);
+    }
+    if (bInner)
+    {
+        SpawnWalkPiece(Kit->InnerCorner, Base, CornerFrame(Road, -Out), FVector(CornerScale, CornerScale, 1.0f), nullptr);
+    }
+
+    // The join covers where this sidewalk's last stretch of curb stood, and the inner corner where its last slab and curb were
+    TArray<TObjectPtr<AActor>> Covered = End.EndCurb;
+    if (bInner)
+    {
+        Covered.Append(End.InnerCurb);
+        Covered.Append(End.EndWalk);
+    }
+    for (AActor* Piece : Covered)
+    {
+        if (Piece)
+        {
+            Piece->SetActorHiddenInGame(true);
+            Piece->SetActorEnableCollision(false);
+        }
+    }
+    return true;
+}
+
+AActor* AProcLevelGenerator::SpawnWalkPiece(UStaticMesh* Mesh, const FVector& Location, const FRotator& Rotation, const FVector& Scale, UMaterialInterface* Material) const
+{
+    FActorSpawnParameters Params;
+    Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+    AStaticMeshActor* Piece = GetWorld()->SpawnActor<AStaticMeshActor>(Location, Rotation, Params);
+    if (Piece == nullptr)
+    {
+        return nullptr;
+    }
+
+    // A static mesh can't be swapped on a static component in play, so the piece is movable
+    UStaticMeshComponent* Component = Piece->GetStaticMeshComponent();
+    Component->SetMobility(EComponentMobility::Movable);
+    Component->SetStaticMesh(Mesh);
+    if (Material)
+    {
+        Component->SetMaterial(0, Material);
+    }
+    Piece->SetActorScale3D(Scale);
+    return Piece;
 }
 
 AChunkSideStub* AProcLevelGenerator::FindSideStub(const FIntPoint& Cell, int32 WorldSide) const

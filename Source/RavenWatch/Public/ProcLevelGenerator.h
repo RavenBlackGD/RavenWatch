@@ -13,6 +13,10 @@ class ANavMeshBoundsVolume;
 class AChainGate;
 class UMissionDefinition;
 class AChunkSideStub;
+class AChunkWalkEnd;
+class AChunkEdgeFront;
+class UStaticMesh;
+class UMaterialInterface;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FLevelReady);
 
@@ -164,7 +168,12 @@ private:
     void PickBlockedStreets(FRandomStream& Stream);
     void PlaceBlockedStreets();
     void ShowEdgeFronts();
+    void JoinEdgeWalks(const TArray<AChunkEdgeFront*>& Fronts) const;
+    void CapEdgeWalks(const TArray<AChunkEdgeFront*>& Fronts, const TArray<AChunkEdgeFront*>& Shown) const;
     AChunkSideStub* FindSideStub(const FIntPoint& Cell, int32 WorldSide) const;
+    void JoinWalkEnds();
+    bool PlaceWalkJoin(const AChunkWalkEnd& End, float Step) const;
+    AActor* SpawnWalkPiece(UStaticMesh* Mesh, const FVector& Location, const FRotator& Rotation, const FVector& Scale, UMaterialInterface* Material) const;
     void FitKillVolume();
     void FitNavBounds();
     FVector2D FitVolumeToLayout(AVolume* Volume, float Margin) const;
@@ -204,6 +213,7 @@ private:
     FTimerHandle RevealTimer;
     float NavWaitStart;
     float ChunkWaitStart = -1.0f;
+    bool bChunksSettled = false;
     int32 UsedSeed;
     bool bLevelReady;
 };

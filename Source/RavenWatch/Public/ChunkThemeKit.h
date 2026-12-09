@@ -98,6 +98,34 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Street)
     TObjectPtr<UStaticMesh> InnerCorner;
 
+    // Sidewalk that dips to the road at a crossing, built along +X with the road on +Y
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Street)
+    TObjectPtr<UStaticMesh> CurbRamp;
+
+    // Outer corner with a ramp toward each crossing, built like OuterCorner
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Street)
+    TObjectPtr<UStaticMesh> CornerRamp;
+
+    // Crossings this wide or less, front to front, get ramps on both sides instead of curb ends
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Street, meta = (ClampMin = "100.0"))
+    float RampCrossingWidth = 1200.0f;
+
+    // Sidewalks meeting across a chunk edge with their fronts this far apart or less get a slab joining them
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Street, meta = (ClampMin = "0.0"))
+    float WalkJoinMaxStep = 1000.0f;
+
+    // Sidewalk and curb bending out across a chunk edge to a front WalkJogStep further out, built with this block's front on its Y axis, the edge on its X axis and the next block in -Y
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Street)
+    TObjectPtr<UStaticMesh> WalkJog;
+
+    // The step WalkJog was built for, joins within half a curb's width of it use the piece
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Street, meta = (ClampMin = "0.0"))
+    float WalkJogStep = 300.0f;
+
+    // Rounded end closing off a sidewalk that stops, built with the end of the front line at its origin, the road along +X and the sidewalk's run carrying on past it along +Y
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Street)
+    TObjectPtr<UStaticMesh> WalkCap;
+
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Street)
     TObjectPtr<UStaticMesh> Streetlight;
 
