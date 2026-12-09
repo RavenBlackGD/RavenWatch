@@ -289,6 +289,13 @@ protected:
 	UFUNCTION(BlueprintCallable, Category = "Inventory")
 	void InputToggleInventory();
 
+	UFUNCTION(BlueprintCallable, Category = "Inventory")
+	void CloseInventory();
+
+	bool CloseOpenMenu();
+
+	void ResumeGameplay();
+
 	// 1 - Tool 1 Ability 1
 	void InputTool1Ability1();
 	void InputTool1Ability1Released();
