@@ -12,6 +12,7 @@ UPlayerAttributeSet::UPlayerAttributeSet()
 	CurrentMana.Initialize(100.0f);
 	ManaRegenRate.Initialize(5.0f);
 	ManaRegenDelay.Initialize(2.0f);
+	Gold.Initialize(0.0f);
 }
 
 bool UPlayerAttributeSet::PreAttributeChange(const FName& AttributeName, float& NewValue)

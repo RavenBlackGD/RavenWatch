@@ -40,6 +40,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Player|Resources")
 	FAttribute ManaRegenDelay;
 
+	// Current player currency
+	UPROPERTY(EditDefaultsOnly, Category = "Player|Resources")
+	FAttribute Gold;
+
 	// Keeps CurrentMana between 0 and MaxMana
 	virtual bool PreAttributeChange(const FName& AttributeName, float& NewValue) override;
 	virtual bool PreAttributeBaseChange(const FName& AttributeName, float& NewValue) override;
