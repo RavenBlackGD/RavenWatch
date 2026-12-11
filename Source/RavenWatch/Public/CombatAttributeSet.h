@@ -56,6 +56,9 @@ public:
 	FAttribute DamageAmount;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Combat|Offense")
+	FAttribute IncreasedPhysicalDamage;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Combat|Offense")
 	FAttribute AttackSpeed;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Combat|Offense")

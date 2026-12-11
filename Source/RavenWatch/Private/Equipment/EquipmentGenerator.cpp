@@ -78,6 +78,8 @@ namespace
 
 		AddModifier(EEquipmentStat::AttackDamage, EAffixType::Suffix, 2, 10, AllSlots);
 
+		AddModifier(EEquipmentStat::IncreasedPhysicalDamage, EAffixType::Suffix, 5, 25, AllSlots);
+
 		AddModifier(EEquipmentStat::IncreasedFireDamage, EAffixType::Suffix, 5, 25, AllSlots);
 
 		AddModifier(EEquipmentStat::IncreasedColdDamage, EAffixType::Suffix, 5, 25, AllSlots);

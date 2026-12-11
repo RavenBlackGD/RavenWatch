@@ -55,7 +55,9 @@ enum class EEquipmentStat : uint8
 	PhysicalPenetration,
 	FirePenetration,
 	ColdPenetration,
-	LightningPenetration
+	LightningPenetration,
+
+	IncreasedPhysicalDamage
 };
 
 USTRUCT(BlueprintType)

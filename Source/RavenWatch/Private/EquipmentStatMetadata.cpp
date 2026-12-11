@@ -19,6 +19,7 @@ FEquipmentStatMetadata UEquipmentStatMetadataLibrary::GetStatMetadata(EEquipment
     case EEquipmentStat::FlatFireDamage: return { TEXT("Fire Damage"), EEquipmentValueFormat::Flat };
     case EEquipmentStat::FlatColdDamage: return { TEXT("Cold Damage"), EEquipmentValueFormat::Flat };
     case EEquipmentStat::FlatLightningDamage: return { TEXT("Lightning Damage"), EEquipmentValueFormat::Flat };
+    case EEquipmentStat::IncreasedPhysicalDamage: return { TEXT("Increased Physical Damage"), EEquipmentValueFormat::Percentage };
     case EEquipmentStat::IncreasedFireDamage: return { TEXT("Increased Fire Damage"), EEquipmentValueFormat::Percentage };
     case EEquipmentStat::IncreasedColdDamage: return { TEXT("Increased Cold Damage"), EEquipmentValueFormat::Percentage };
     case EEquipmentStat::IncreasedLightningDamage: return { TEXT("Increased Lightning Damage"), EEquipmentValueFormat::Percentage };

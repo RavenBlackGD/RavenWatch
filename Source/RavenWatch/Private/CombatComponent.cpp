@@ -146,6 +146,7 @@ FCombatDamageResult UCombatComponent::CalculateAttack(float DefaultDamage) const
     float FlatCold = 0.0f;
     float FlatLightning = 0.0f;
 
+    float IncreasedPhysical = 0.0f;
     float IncreasedFire = 0.0f;
     float IncreasedCold = 0.0f;
     float IncreasedLightning = 0.0f;
@@ -168,6 +169,8 @@ FCombatDamageResult UCombatComponent::CalculateAttack(float DefaultDamage) const
 
             Attributes->GetAttributeValue(Combat, TEXT("FlatLightningDamage"), FlatLightning);
 
+            Attributes->GetAttributeValue(Combat, TEXT("IncreasedPhysicalDamage"), IncreasedPhysical);
+
             Attributes->GetAttributeValue(Combat, TEXT("IncreasedFireDamage"), IncreasedFire);
 
             Attributes->GetAttributeValue(Combat, TEXT("IncreasedColdDamage"), IncreasedCold);
@@ -185,7 +188,7 @@ FCombatDamageResult UCombatComponent::CalculateAttack(float DefaultDamage) const
     }
 
     // Base damage is currently treated as physical damage.
-    Result.PhysicalDamage = FMath::Max(0.0f, AttackDamage);
+    Result.PhysicalDamage = FMath::Max(0.0f, AttackDamage * (1.0f + IncreasedPhysical / 100.0f));
 
     // Flat elemental damage scales with its respective increase.
     Result.FireDamage = FMath::Max(0.0f, FlatFire * (1.0f + IncreasedFire / 100.0f));

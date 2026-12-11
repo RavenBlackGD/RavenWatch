@@ -22,6 +22,9 @@ struct FInventoryStatRow
 
 	UPROPERTY(BlueprintReadOnly)
 	bool bRightColumn = false;
+
+	UPROPERTY(BlueprintReadOnly)
+	FText TooltipText;
 };
 
 UCLASS( ClassGroup=(Custom), meta=(BlueprintSpawnableComponent) )

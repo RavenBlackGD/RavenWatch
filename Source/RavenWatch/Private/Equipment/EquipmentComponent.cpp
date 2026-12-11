@@ -93,6 +93,9 @@ namespace
 		case EEquipmentStat::LightningPenetration:
 			return { UCombatAttributeSet::StaticClass(), TEXT("LightningPenetration") };
 
+		case EEquipmentStat::IncreasedPhysicalDamage:
+			return { UCombatAttributeSet::StaticClass(), TEXT("IncreasedPhysicalDamage") };
+
 		default:
 			return { nullptr, NAME_None };
 		}
@@ -133,7 +136,6 @@ bool UEquipmentComponent::EquipItem(const FEquipmentInstance& Item)
 			EquippedItem = Item;
 			EquipmentModifierHandles.Add(Item.Slot, NewHandle);
 
-			DebugPrintEquipment();
 			return true;
 		}
 	}
@@ -141,7 +143,6 @@ bool UEquipmentComponent::EquipItem(const FEquipmentInstance& Item)
 	EquippedItems.Add(Item);
 	EquipmentModifierHandles.Add(Item.Slot, NewHandle);
 
-	DebugPrintEquipment();
 	return true;
 }
 
@@ -161,7 +162,6 @@ bool UEquipmentComponent::UnequipItem(EEquipmentSlot Slot)
 			EquippedItems.RemoveAt(Index);
 			EquipmentModifierHandles.Remove(Slot);
 
-			DebugPrintEquipment();
 			return true;
 		}
 	}
@@ -289,7 +289,6 @@ bool UEquipmentComponent::SetEquippedItems(const TArray<FEquipmentInstance>& Ite
 				EquipmentModifierHandles.Add(PreviousItem.Slot, RestoredHandle);
 			}
 
-			DebugPrintEquipment();
 			return false;
 		}
 
@@ -297,7 +296,6 @@ bool UEquipmentComponent::SetEquippedItems(const TArray<FEquipmentInstance>& Ite
 		EquipmentModifierHandles.Add(Item.Slot, NewHandle);
 	}
 
-	DebugPrintEquipment();
 	return true;
 }
 
@@ -324,47 +322,6 @@ float UEquipmentComponent::GetTotalEquipmentBonus(EEquipmentStat Stat) const
 TArray<FEquipmentInstance> UEquipmentComponent::GetAllEquippedItems() const
 {
 	return EquippedItems;
-}
-
-void UEquipmentComponent::DebugPrintEquipment() const
-{
-	FString Message = TEXT("=== PLAYER EQUIPMENT ===\n");
-
-	const TArray<EEquipmentSlot> Slots = {
-		EEquipmentSlot::Head,
-		EEquipmentSlot::Chest,
-		EEquipmentSlot::Legs,
-		EEquipmentSlot::Hands,
-		EEquipmentSlot::Feet,
-		EEquipmentSlot::Weapon
-	};
-
-	for (EEquipmentSlot Slot : Slots)
-	{
-		const FString SlotName = StaticEnum<EEquipmentSlot>()->GetNameStringByValue(static_cast<int64> (Slot));
-
-		FEquipmentInstance Item;
-
-		if (GetEquippedItem(Slot, Item))
-		{
-			Message += FString::Printf(TEXT("\n%s: %s\n"), *SlotName, *Item.ItemName.ToString());
-
-			for (const FEquipmentModifier& Modifier : Item.Modifiers)
-			{
-				const FString StatName = StaticEnum<EEquipmentStat>()->GetNameStringByValue(static_cast<int64>(Modifier.Stat));
-
-				const FString AffixName = StaticEnum<EAffixType>()->GetNameStringByValue(static_cast<int64>(Modifier.AffixType));
-
-				Message += FString::Printf(TEXT("  [%s] +%.1f %s\n"), *AffixName, Modifier.Value, *StatName);
-			}
-		}
-		else
-		{
-			Message += FString::Printf(TEXT("\n%s: EMPTY\n"), *SlotName);
-		}
-	}
-	
-	UKismetSystemLibrary::PrintString(this, Message, true, true, FLinearColor::Green, 12.0f);
 }
 
 UAttributeSystem* UEquipmentComponent::GetAttributeSystem() const
