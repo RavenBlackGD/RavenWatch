@@ -18,6 +18,7 @@ UCombatAttributeSet::UCombatAttributeSet()
 	ColdPenetration.Initialize(0.0f);
 	LightningPenetration.Initialize(0.0f);
 	DamageAmount.Initialize(10.0f);
+	IncreasedPhysicalDamage.Initialize(0.0f);
 	AttackSpeed.Initialize(100.0f);
 	CriticalChance.Initialize(5.0f);
 	CriticalDamage.Initialize(150.0f);

@@ -243,6 +243,82 @@ TArray<FInventoryStatRow> UInventoryComponent::GetCharacterStatRows() const
 		bool bPreferredRightColumn;
 	};
 
+	enum class EStatGroup : uint8
+	{
+		Resources,
+		PrimaryAttributes,
+		Movement,
+		Damage,
+		AttackSpeed,
+		Critical,
+		Defenses,
+		Resistances,
+		Penetration,
+		Other,
+		Count
+	};
+
+	struct FStatGroupBucket
+	{
+		TArray<FInventoryStatRow> Rows;
+		bool bPreferredRightColumn = false;
+		bool bHasPreference = false;
+	};
+
+	FStatGroupBucket Groups[static_cast<int32>(EStatGroup::Count)];
+
+
+	auto GetStatGroup = [](FName AttributeName) -> EStatGroup
+		{
+			if (AttributeName == TEXT("MaxHealth") || AttributeName == TEXT("CurrentHealth") || AttributeName == TEXT("MaxMana") || AttributeName == TEXT("CurrentMana") || AttributeName == TEXT("ManaRegenRate"))
+			{
+				return EStatGroup::Resources;
+			}
+
+			if (AttributeName == TEXT("Strength") || AttributeName == TEXT("Dexterity") || AttributeName == TEXT("Intelligence"))
+			{
+				return EStatGroup::PrimaryAttributes;
+			}
+
+			if (AttributeName == TEXT("MovementSpeed"))
+			{
+				return EStatGroup::Movement;
+			}
+
+			if (AttributeName == TEXT("DamageAmount") || AttributeName == TEXT("FlatFireDamage") || AttributeName == TEXT("FlatColdDamage") || AttributeName == TEXT("FlatLightningDamage"))
+			{
+				return EStatGroup::Damage;
+			}
+
+			if (AttributeName == TEXT("AttackSpeed"))
+			{
+				return EStatGroup::AttackSpeed;
+			}
+
+			if (AttributeName == TEXT("CriticalChance") || AttributeName == TEXT("CriticalDamage"))
+			{
+				return EStatGroup::Critical;
+			}
+
+			if (AttributeName == TEXT("Armor") || AttributeName == TEXT("EvadeChance"))
+			{
+				return EStatGroup::Defenses;
+			}
+
+			if (AttributeName == TEXT("FireResistance") || AttributeName == TEXT("ColdResistance") || AttributeName == TEXT("LightningResistance"))
+			{
+				return EStatGroup::Resistances;
+			}
+
+			if (AttributeName == TEXT("PhysicalPenetration") || AttributeName == TEXT("FirePenetration") || AttributeName == TEXT("ColdPenetration") || AttributeName == TEXT("LightningPenetration"))
+			{
+				return EStatGroup::Penetration;
+			}
+
+			return EStatGroup::Other;
+		};
+
+
 	// Stat definitions also determine display order.
 	// Essential stats remain visible at zero.
 	// Optional stats are hidden when their value is <= 0.
@@ -269,11 +345,6 @@ TArray<FInventoryStatRow> UInventoryComponent::GetCharacterStatRows() const
 		{ TEXT("Cold Damage"), Combat, TEXT("FlatColdDamage"), EStatFormat::Flat, false, true },
 		{ TEXT("Lightning Damage"), Combat, TEXT("FlatLightningDamage"), EStatFormat::Flat, false, true },
 
-		// Increased elemental damage
-		{ TEXT("Increased Fire Damage"), Combat, TEXT("IncreasedFireDamage"), EStatFormat::Percentage, false, true },
-		{ TEXT("Increased Cold Damage"), Combat, TEXT("IncreasedColdDamage"), EStatFormat::Percentage, false, true },
-		{ TEXT("Increased Lightning Damage"), Combat, TEXT("IncreasedLightningDamage"), EStatFormat::Percentage, false, true },
-
 		// Elemental resistances
 		{ TEXT("Fire Resistance"), Combat, TEXT("FireResistance"), EStatFormat::Percentage, false, false },
 		{ TEXT("Cold Resistance"), Combat, TEXT("ColdResistance"), EStatFormat::Percentage, false, false },
@@ -286,10 +357,6 @@ TArray<FInventoryStatRow> UInventoryComponent::GetCharacterStatRows() const
 		{ TEXT("Lightning Penetration"), Combat, TEXT("LightningPenetration"), EStatFormat::Percentage, false, true }
 	};
 
-	TArray<FInventoryStatRow> LeftRows;
-	TArray<FInventoryStatRow> RightRows;
-
-	// Build only the rows that should currently be visible.
 	for (const FStatDefinition& Definition : Definitions)
 	{
 		float Value = 0.0f;
@@ -297,6 +364,40 @@ TArray<FInventoryStatRow> UInventoryComponent::GetCharacterStatRows() const
 		if (!Attributes->GetAttributeValue(Definition.SetClass, Definition.AttributeName, Value))
 		{
 			continue;
+		}
+
+		FText TooltipText = FText::GetEmpty();
+		FName IncreasedAttribute = NAME_None;
+
+		// Damage attributes have a corresponding increased-damage attribute.
+		if (Definition.AttributeName == TEXT("DamageAmount"))
+		{
+			IncreasedAttribute = TEXT("IncreasedPhysicalDamage");
+		}
+		else if (Definition.AttributeName == TEXT("FlatFireDamage"))
+		{
+			IncreasedAttribute = TEXT("IncreasedFireDamage");
+		}
+		else if (Definition.AttributeName == TEXT("FlatColdDamage"))
+		{
+			IncreasedAttribute = TEXT("IncreasedColdDamage");
+		}
+		else if (Definition.AttributeName == TEXT("FlatLightningDamage"))
+		{
+			IncreasedAttribute = TEXT("IncreasedLightningDamage");
+		}
+
+		// Calculate total noncritical damage and prepare its breakdown.
+		if (!IncreasedAttribute.IsNone())
+		{
+			const float FlatDamage = Value;
+			float IncreasedDamage = 0.0f;
+			Attributes->GetAttributeValue(Combat, IncreasedAttribute, IncreasedDamage);
+
+			Value = FMath::Max(0.0f, FlatDamage * (1.0f + IncreasedDamage / 100.0f));
+
+			const FString Breakdown = FString::Printf(TEXT("Base Damage: %.0f\nIncreased Damage: %.0f%%\nTotal Damage: %.0f"), FlatDamage, IncreasedDamage, Value);
+			TooltipText = FText::FromString(Breakdown);
 		}
 
 		if (!Definition.bAlwaysVisible && Value <= 0.001f)
@@ -307,33 +408,63 @@ TArray<FInventoryStatRow> UInventoryComponent::GetCharacterStatRows() const
 		FInventoryStatRow Row;
 		Row.StatName = FText::FromString(Definition.DisplayName);
 		Row.StatValue = FText::FromString(Definition.Format == EStatFormat::Percentage ? FString::Printf(TEXT("%.0f%%"), Value) : FString::Printf(TEXT("%.0f"), Value));
+		Row.TooltipText = TooltipText;
 		Row.bRightColumn = Definition.bPreferredRightColumn;
 
-		if (Definition.bPreferredRightColumn)
+
+		const int32 GroupIndex = static_cast<int32>(GetStatGroup(Definition.AttributeName));
+		FStatGroupBucket& Group = Groups[GroupIndex];
+
+		Group.Rows.Add(Row);
+
+		if (!Group.bHasPreference)
 		{
-			RightRows.Add(Row);
+			Group.bPreferredRightColumn = Definition.bPreferredRightColumn;
+			Group.bHasPreference = true;
 		}
-		else
-		{
-			LeftRows.Add(Row);
-		}
+
 	}
 
-	// Balance the columns without changing the relative order
-	// of the rows that remain in each column.
-	while (FMath::Abs(LeftRows.Num() - RightRows.Num()) > 1)
+	TArray<FInventoryStatRow> LeftRows;
+	TArray<FInventoryStatRow> RightRows;
+
+	int32 LeftCount = 0;
+	int32 RightCount = 0;
+
+	for (int32 GroupIndex = 0; GroupIndex < static_cast<int32>(EStatGroup::Count); ++GroupIndex)
 	{
-		if (LeftRows.Num() > RightRows.Num())
+		FStatGroupBucket& Group = Groups[GroupIndex];
+
+		if (Group.Rows.IsEmpty())
 		{
-			FInventoryStatRow MovedRow = LeftRows.Pop();
-			MovedRow.bRightColumn = true;
-			RightRows.Add(MovedRow);
+			continue;
+		}
+
+		const int32 GroupSize = Group.Rows.Num();
+
+		const int32 LeftDifference = FMath::Abs((LeftCount + GroupSize) - RightCount);
+		const int32 RightDifference = FMath::Abs(LeftCount - (RightCount + GroupSize));
+
+		const int32 LeftScore = LeftDifference + (Group.bPreferredRightColumn ? 2 : 0);
+		const int32 RightScore = RightDifference + (Group.bPreferredRightColumn ? 0 : 2);
+
+		const bool bPlaceRight = RightScore < LeftScore || (RightScore == LeftScore && Group.bPreferredRightColumn);
+
+		TArray<FInventoryStatRow>& TargetColumn = bPlaceRight ? RightRows : LeftRows;
+
+		for (FInventoryStatRow& Row : Group.Rows)
+		{
+			Row.bRightColumn = bPlaceRight;
+			TargetColumn.Add(Row);
+		}
+
+		if (bPlaceRight)
+		{
+			RightCount += GroupSize;
 		}
 		else
 		{
-			FInventoryStatRow MovedRow = RightRows.Pop();
-			MovedRow.bRightColumn = false;
-			LeftRows.Add(MovedRow);
+			LeftCount += GroupSize;
 		}
 	}
 

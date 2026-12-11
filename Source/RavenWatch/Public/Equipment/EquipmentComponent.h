@@ -35,9 +35,6 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Equipment")
 	TArray<FEquipmentInstance> GetAllEquippedItems() const;
 
-	UFUNCTION(BlueprintCallable, Category = "Equipment|Debug")
-	void DebugPrintEquipment() const;
-
 protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Equipment")
