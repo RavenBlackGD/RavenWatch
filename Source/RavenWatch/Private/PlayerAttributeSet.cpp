@@ -12,7 +12,7 @@ UPlayerAttributeSet::UPlayerAttributeSet()
 	CurrentMana.Initialize(100.0f);
 	ManaRegenRate.Initialize(5.0f);
 	ManaRegenDelay.Initialize(2.0f);
-	Gold.Initialize(0.0f);
+	Gold.Initialize(100.0f);
 }
 
 bool UPlayerAttributeSet::PreAttributeChange(const FName& AttributeName, float& NewValue)
@@ -20,6 +20,10 @@ bool UPlayerAttributeSet::PreAttributeChange(const FName& AttributeName, float& 
 	if (AttributeName == GET_MEMBER_NAME_CHECKED(UPlayerAttributeSet, CurrentMana))
 	{
 		NewValue = FMath::Clamp(NewValue, 0.0f, FMath::Max(0.0f, MaxMana.GetCurrentValue()));
+	}
+	else if (AttributeName == GET_MEMBER_NAME_CHECKED(UPlayerAttributeSet, Gold))
+	{
+		NewValue = FMath::Max(0.0f, NewValue);
 	}
 
 	return true;
@@ -30,6 +34,10 @@ bool UPlayerAttributeSet::PreAttributeBaseChange(const FName& AttributeName, flo
 	if (AttributeName == GET_MEMBER_NAME_CHECKED(UPlayerAttributeSet, CurrentMana))
 	{
 		NewValue = FMath::Clamp(NewValue, 0.0f, FMath::Max(0.0f, MaxMana.GetCurrentValue()));
+	}
+	else if (AttributeName == GET_MEMBER_NAME_CHECKED(UPlayerAttributeSet, Gold))
+	{
+		NewValue = FMath::Max(0.0f, NewValue);
 	}
 
 	return true;

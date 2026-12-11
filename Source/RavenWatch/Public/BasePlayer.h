@@ -23,6 +23,7 @@ class UCombatComponent;
 class UInventoryComponent;
 class UToolControllerComponent;
 class UUserWidget;
+class APlayerToolBase;
 
 USTRUCT(BlueprintType)
 struct FInteractInfo
@@ -392,6 +393,18 @@ public:
 
 	// Health, speed, or mana. False leaves the pickup on the ground.
 	bool ApplyPotion(EPotionEffect Effect, float Amount, float Duration);
+
+	UFUNCTION(BlueprintPure, Category = "Currency")
+	float GetGold() const;
+
+	UFUNCTION(BlueprintCallable, Category = "Currency")
+	bool TrySpendGold(float Amount);
+
+	UFUNCTION(BlueprintCallable, Category = "Currency")
+	bool AddGold(float Amount);
+
+	UFUNCTION(BlueprintPure, Category = "Tools")
+	APlayerToolBase* GetEquippedToolForSlot(int32 ToolSlotIndex) const;
 
 	bool IsInteracting() const { return GetWorldTimerManager().IsTimerActive(InteractionCheckTimerHandle); }
 

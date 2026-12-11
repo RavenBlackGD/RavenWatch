@@ -558,6 +558,61 @@ bool ABasePlayer::ApplySpeedBoost(float Multiplier, float Duration)
 	return true;
 }
 
+float ABasePlayer::GetGold() const
+{
+	return GetPlayerAttribute(FName(TEXT("Gold")));
+}
+
+bool ABasePlayer::TrySpendGold(float Amount)
+{
+	if (Amount <= 0.0f)
+	{
+		return false;
+	}
+
+	const float CurrentGold = GetGold();
+	if (AttributeSystem == nullptr || CurrentGold < Amount)
+	{
+		return false;
+	}
+
+	return AttributeSystem->SetCurrentAttributeValue(
+		UPlayerAttributeSet::StaticClass(),
+		FName(TEXT("Gold")),
+		CurrentGold - Amount);
+}
+
+bool ABasePlayer::AddGold(float Amount)
+{
+	if (Amount <= 0.0f || AttributeSystem == nullptr)
+	{
+		return false;
+	}
+
+	return AttributeSystem->SetCurrentAttributeValue(
+		UPlayerAttributeSet::StaticClass(),
+		FName(TEXT("Gold")),
+		GetGold() + Amount);
+}
+
+APlayerToolBase* ABasePlayer::GetEquippedToolForSlot(int32 ToolSlotIndex) const
+{
+	if (ToolController == nullptr)
+	{
+		return nullptr;
+	}
+
+	switch (ToolSlotIndex)
+	{
+	case 1:
+		return ToolController->GetEquippedToolOne();
+	case 2:
+		return ToolController->GetEquippedToolTwo();
+	default:
+		return nullptr;
+	}
+}
+
 void ABasePlayer::ClearSpeedBoost()
 {
 	bSpeedBoosted = false;
@@ -1011,6 +1066,7 @@ void ABasePlayer::InputSkillTreeToggle()
 
 	if (SkillTreeWidget)
 	{
+       SkillTreeWidget->OpenEquippedToolSlot(1);
 		PlayerController->SetPause(true);
 
 		SkillTreeWidget->AddToViewport(100);

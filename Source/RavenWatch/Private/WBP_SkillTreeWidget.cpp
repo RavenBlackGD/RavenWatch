@@ -6,7 +6,13 @@
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/Image.h"
+#include "Components/Button.h"
+#include "Components/TextBlock.h"
 #include "Blueprint/WidgetTree.h"
+#include "BasePlayer.h"
+#include "AttributeSystem.h"
+#include "AttributeSetBase.h"
+#include "PlayerAttributeSet.h"
 #include "Tools/PlayerToolBase.h"
 
 void UWBP_SkillTreeWidget::NativeConstruct()
@@ -17,9 +23,36 @@ void UWBP_SkillTreeWidget::NativeConstruct()
 	{
 		ResumeButton->WidgetClickResponceEvent.AddUniqueDynamic(this, &UWBP_SkillTreeWidget::OnResumeClicked);
 	}
+	if (UnlockButton)
+	{
+		UnlockButton->WidgetClickResponceEvent.AddUniqueDynamic(this, &UWBP_SkillTreeWidget::OnUnlockButtonClicked);
+	}
+	if (ToggleButton)
+	{
+		ToggleButton->WidgetClickResponceEvent.AddUniqueDynamic(this, &UWBP_SkillTreeWidget::OnToggleButtonClicked);
+	}
+	if (ToolOneButton)
+	{
+		ToolOneButton->WidgetClickResponceEvent.AddUniqueDynamic(this, &UWBP_SkillTreeWidget::OnToolOneButtonClicked);
+	}
+	if (ToolTwoButton)
+	{
+		ToolTwoButton->WidgetClickResponceEvent.AddUniqueDynamic(this, &UWBP_SkillTreeWidget::OnToolTwoButtonClicked);
+	}
+
+	if (ABasePlayer* Player = Cast<ABasePlayer>(GetOwningPlayerPawn()))
+	{
+		if (UAttributeSystem* AttributeSystem = Player->GetAttributeSystem())
+		{
+			AttributeSystem->OnAttributeChanged.AddUniqueDynamic(
+				this,
+				&UWBP_SkillTreeWidget::HandleAttributeChanged);
+		}
+	}
 
 	RefreshHubIcon();
 	RebuildTree();
+	RefreshInfoPanel();
 
 	/*if (PauseMusic)
 	{
@@ -37,6 +70,16 @@ void UWBP_SkillTreeWidget::NativeConstruct()
 
 void UWBP_SkillTreeWidget::NativeDestruct()
 {
+  if (ABasePlayer* Player = Cast<ABasePlayer>(GetOwningPlayerPawn()))
+	{
+		if (UAttributeSystem* AttributeSystem = Player->GetAttributeSystem())
+		{
+			AttributeSystem->OnAttributeChanged.RemoveDynamic(
+				this,
+				&UWBP_SkillTreeWidget::HandleAttributeChanged);
+		}
+	}
+
 	/*if (PauseMusicComponent)
 	{
 		PauseMusicComponent->Stop();
@@ -66,6 +109,42 @@ void UWBP_SkillTreeWidget::OnResumeClicked()
 	RemoveFromParent();
 }
 
+void UWBP_SkillTreeWidget::OnUnlockButtonClicked()
+{
+	TryUnlockSkill(SelectedSkillID);
+	RefreshInfoPanel();
+}
+
+void UWBP_SkillTreeWidget::OnToggleButtonClicked()
+{
+	TryToggleSkill(SelectedSkillID);
+	RefreshInfoPanel();
+}
+
+void UWBP_SkillTreeWidget::OnToolOneButtonClicked()
+{
+	OpenEquippedToolSlot(1);
+}
+
+void UWBP_SkillTreeWidget::OnToolTwoButtonClicked()
+{
+	OpenEquippedToolSlot(2);
+}
+
+void UWBP_SkillTreeWidget::HandleAttributeChanged(
+	UAttributeSetBase* ChangedSet,
+	FName AttributeName,
+	float OldValue,
+	float NewValue)
+{
+	if (ChangedSet && ChangedSet->IsA(UPlayerAttributeSet::StaticClass()) &&
+		AttributeName == GET_MEMBER_NAME_CHECKED(UPlayerAttributeSet, Gold))
+	{
+		RefreshGoldBalance();
+		RefreshInfoPanel();
+	}
+}
+
 FVector2D UWBP_SkillTreeWidget::PolarToCartesian(float Radius, float AngleDegrees) const
 {
 	const float Rad = FMath::DegreesToRadians(AngleDegrees);
@@ -89,6 +168,7 @@ void UWBP_SkillTreeWidget::RebuildTree()
 {
 	if (!NodeCanvas)
 	{
+     RefreshInfoPanel();
 		return;
 	}
 
@@ -99,6 +179,7 @@ void UWBP_SkillTreeWidget::RebuildTree()
 
 	if (!SkillDataTable || !SkillNodeWidgetClass)
 	{
+     RefreshInfoPanel();
 		return;
 	}
 
@@ -135,7 +216,7 @@ void UWBP_SkillTreeWidget::RebuildTree()
 				continue;
 			}
 
-			DisplayData.SPCost = UpgradeNode->UpgradeCost;
+          DisplayData.GoldCost = UpgradeNode->UpgradeCost;
 			DisplayData.PrerequisiteSkillIDs =
 				UpgradeNode->ParentUpgradeIDs;
 		}
@@ -188,6 +269,7 @@ void UWBP_SkillTreeWidget::RebuildTree()
 	}
 
 	RefreshLines();
+   RefreshInfoPanel();
 }
 
 bool UWBP_SkillTreeWidget::TryUnlockSkill(FName SkillID)
@@ -212,20 +294,29 @@ bool UWBP_SkillTreeWidget::TryUnlockSkill(FName SkillID)
 
 	if (UpgradeNode == nullptr ||
 		UpgradeNode->bIsUnlocked ||
-		AvailableSP < UpgradeNode->UpgradeCost ||
+       !UpgradeTree->CanUnlockUpgrade(SkillID) ||
 		!ArePrerequisitesMet(NodeRef->Data))
 	{
 		return false;
 	}
 
-	if (CurrentTool->TryUnlockUpgrade(SkillID) !=
-		EToolUpgradeOperationResult::Success)
+  ABasePlayer* Player = Cast<ABasePlayer>(GetOwningPlayerPawn());
+	if (Player == nullptr || UpgradeNode->UpgradeCost < 0 ||
+		(UpgradeNode->UpgradeCost > 0 && !Player->TrySpendGold(UpgradeNode->UpgradeCost)))
 	{
 		return false;
 	}
 
-	AvailableSP -= UpgradeNode->UpgradeCost;
-	CurrentTool->SkillPoints = AvailableSP;
+ if (CurrentTool->TryUnlockUpgrade(SkillID) != EToolUpgradeOperationResult::Success)
+	{
+      if (UpgradeNode->UpgradeCost > 0)
+		{
+			Player->AddGold(UpgradeNode->UpgradeCost);
+		}
+		return false;
+	}
+
+	AvailableSP = CurrentTool->SkillPoints;
 	CurrentTool->UnlockedSkillIDs.Add(SkillID);
 
 	const FToolUpgradeNode* UpdatedNode =
@@ -247,6 +338,8 @@ bool UWBP_SkillTreeWidget::TryUnlockSkill(FName SkillID)
 		NodeRef->bIsActive);
 
 	RefreshLines();
+    RefreshGoldBalance();
+	RefreshInfoPanel();
 	return true;
 }
 
@@ -292,8 +385,132 @@ bool UWBP_SkillTreeWidget::TryToggleSkill(FName SkillID)
 		NodeRef->Widget,
 		SkillID,
 		NodeRef->bIsActive);
+	RefreshInfoPanel();
 
 	return true;
+}
+
+void UWBP_SkillTreeWidget::SelectSkill(FName SkillID)
+{
+	if (SelectedSkillID == SkillID)
+	{
+		return;
+	}
+
+	if (FRavenSpawnedSkillNode* PreviousNode = SpawnedNodes.Find(SelectedSkillID))
+	{
+		OnSkillNodeSelectionChanged(PreviousNode->Widget, SelectedSkillID, false);
+	}
+
+	SelectedSkillID = SpawnedNodes.Contains(SkillID) ? SkillID : NAME_None;
+	if (FRavenSpawnedSkillNode* SelectedNode = SpawnedNodes.Find(SelectedSkillID))
+	{
+		OnSkillNodeSelectionChanged(SelectedNode->Widget, SelectedSkillID, true);
+	}
+
+	RefreshInfoPanel();
+}
+
+void UWBP_SkillTreeWidget::OpenEquippedToolSlot(int32 ToolSlotIndex)
+{
+	if (ABasePlayer* Player = Cast<ABasePlayer>(GetOwningPlayerPawn()))
+	{
+		SelectedSkillID = NAME_None;
+		OpenForEquippedTool(Player->GetEquippedToolForSlot(ToolSlotIndex));
+	}
+}
+
+void UWBP_SkillTreeWidget::RefreshInfoPanel()
+{
+	RefreshGoldBalance();
+
+	FRavenSpawnedSkillNode* NodeRef = SpawnedNodes.Find(SelectedSkillID);
+	if (NodeRef == nullptr)
+	{
+		if (SelectedSkillIconImage)
+		{
+			SelectedSkillIconImage->SetBrush(FSlateBrush());
+		}
+		if (SelectedSkillNameText)
+		{
+			SelectedSkillNameText->SetText(FText::GetEmpty());
+		}
+		if (SelectedSkillDescriptionText)
+		{
+			SelectedSkillDescriptionText->SetText(FText::GetEmpty());
+		}
+		if (SelectedSkillCostText)
+		{
+			SelectedSkillCostText->SetText(FText::GetEmpty());
+		}
+		if (UnlockButton)
+		{
+			UnlockButton->SetIsEnabled(false);
+		}
+		if (ToggleButton)
+		{
+			ToggleButton->SetIsEnabled(false);
+		}
+		return;
+	}
+
+	if (SelectedSkillIconImage)
+	{
+		SelectedSkillIconImage->SetBrushFromSoftTexture(NodeRef->Data.IconTexture);
+	}
+	if (SelectedSkillNameText)
+	{
+		SelectedSkillNameText->SetText(NodeRef->Data.DisplayName);
+	}
+	if (SelectedSkillDescriptionText)
+	{
+		SelectedSkillDescriptionText->SetText(NodeRef->Data.Description);
+	}
+	if (SelectedSkillCostText)
+	{
+		SelectedSkillCostText->SetText(FText::Format(
+			FText::FromString(TEXT("Cost: {0} Gold")),
+			FText::AsNumber(NodeRef->Data.GoldCost)));
+	}
+
+	const UToolUpgradeTreeComponent* UpgradeTree = CurrentTool.IsValid()
+		? CurrentTool->GetUpgradeTreeComponent()
+		: nullptr;
+	const FToolUpgradeNode* UpgradeNode = UpgradeTree
+		? UpgradeTree->GetUpgradeNode(SelectedSkillID)
+		: nullptr;
+	ABasePlayer* Player = Cast<ABasePlayer>(GetOwningPlayerPawn());
+
+	if (UnlockButton)
+	{
+		UnlockButton->SetIsEnabled(
+			UpgradeNode != nullptr && !UpgradeNode->bIsUnlocked &&
+               UpgradeNode->UpgradeCost >= 0 &&
+				UpgradeTree->CanUnlockUpgrade(SelectedSkillID) &&
+				ArePrerequisitesMet(NodeRef->Data) && Player != nullptr &&
+				Player->GetGold() >= UpgradeNode->UpgradeCost);
+	}
+	if (ToggleButton)
+	{
+     const bool bCanToggle = UpgradeNode != nullptr && UpgradeNode->bIsUnlocked &&
+			UpgradeNode->bIsToggleable &&
+			(UpgradeNode->bIsActive
+				? UpgradeTree->CanDeactivateUpgrade(SelectedSkillID)
+				: UpgradeTree->CanActivateUpgrade(SelectedSkillID));
+		ToggleButton->SetIsEnabled(
+           bCanToggle);
+	}
+}
+
+void UWBP_SkillTreeWidget::RefreshGoldBalance()
+{
+	if (GoldBalanceText)
+	{
+		const ABasePlayer* Player = Cast<ABasePlayer>(GetOwningPlayerPawn());
+		GoldBalanceText->SetText(FText::Format(
+			FText::FromString(TEXT("Gold: {0}")),
+			FText::AsNumber(Player != nullptr ? Player->GetGold() : 0.0f)));
+	}
 }
 
 void UWBP_SkillTreeWidget::ResetTree(int32 RefundedSP)
@@ -397,14 +614,23 @@ void UWBP_SkillTreeWidget::ApplyToolSkillTree(UDataTable* NewSkillDataTable, TSo
 void UWBP_SkillTreeWidget::OpenForEquippedTool(UObject* EquippedTool)
 {
 	CurrentTool = Cast<APlayerToolBase>(EquippedTool);
+	SelectedSkillID = NAME_None;
 
 	if (CurrentTool.IsValid())
 	{
 		AvailableSP = CurrentTool->SkillPoints;
+       if (SelectedToolNameText)
+		{
+			SelectedToolNameText->SetText(FText::FromName(CurrentTool->GetToolData().ToolName));
+		}
 		ApplyToolSkillTree(CurrentTool->GetSkillTreeDataTable(), CurrentTool->GetSkillTreeHubIcon());
 		return;
 	}
 
 	AvailableSP = 0;
+   if (SelectedToolNameText)
+	{
+		SelectedToolNameText->SetText(FText::GetEmpty());
+	}
 	ApplyToolSkillTree(nullptr, nullptr);
 }

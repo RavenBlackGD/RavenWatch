@@ -12,7 +12,9 @@
 class UWBP_ButtonWithText;
 class UCanvasPanel;
 class UImage;
+class UTextBlock;
 class APlayerToolBase;
+class UAttributeSetBase;
 
 USTRUCT(BlueprintType)
 struct FRavenSkillNodeData : public FTableRowBase
@@ -29,7 +31,7 @@ struct FRavenSkillNodeData : public FTableRowBase
 	FText Description;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Skill")
-	int32 SPCost = 1;
+   int32 GoldCost = 1;
 
 	// Angle in degrees around the radial center (0 = right, -90 = up)
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Layout")
@@ -87,6 +89,36 @@ public:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UImage> HubIconImage;
 
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UImage> SelectedSkillIconImage;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> SelectedSkillNameText;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> SelectedSkillDescriptionText;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> SelectedSkillCostText;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> GoldBalanceText;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> SelectedToolNameText;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UWBP_ButtonWithText> UnlockButton;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UWBP_ButtonWithText> ToggleButton;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UWBP_ButtonWithText> ToolOneButton;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UWBP_ButtonWithText> ToolTwoButton;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Skill Tree")
 	TObjectPtr<UDataTable> SkillDataTable;
 
@@ -127,6 +159,12 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Skill Tree")
 	void OpenForEquippedTool(UObject* EquippedTool);
 
+	UFUNCTION(BlueprintCallable, Category = "Skill Tree")
+	void SelectSkill(FName SkillID);
+
+	UFUNCTION(BlueprintCallable, Category = "Skill Tree")
+	void OpenEquippedToolSlot(int32 ToolSlotIndex);
+
 	// Implement in Blueprint to apply IconTexture, name, cost, and unlocked state to each spawned node
 	UFUNCTION(BlueprintImplementableEvent, Category = "Skill Tree")
 	void OnSkillNodeInitialized(UUserWidget* NodeWidget, const FRavenSkillNodeData& NodeData, bool bIsUnlocked);
@@ -137,8 +175,13 @@ public:
 	UFUNCTION(BlueprintImplementableEvent, Category = "Skill Tree")
 	void OnSkillNodeActivationChanged(UUserWidget* NodeWidget, FName SkillID, bool bIsActive);
 
+	UFUNCTION(BlueprintImplementableEvent, Category = "Skill Tree")
+	void OnSkillNodeSelectionChanged(UUserWidget* NodeWidget, FName SkillID, bool bIsSelected);
+
 protected:
 	void RefreshHubIcon();
+	void RefreshInfoPanel();
+	void RefreshGoldBalance();
 
 private:
 	UPROPERTY()
@@ -149,6 +192,7 @@ private:
 	TArray<TObjectPtr<UImage>> LineImages;
 
 	TWeakObjectPtr<APlayerToolBase> CurrentTool;
+	FName SelectedSkillID = NAME_None;
 
 	FVector2D PolarToCartesian(float Radius, float AngleDegrees) const;
 	bool ArePrerequisitesMet(const FRavenSkillNodeData& Data) const;
@@ -156,4 +200,23 @@ private:
 
 	UFUNCTION()
 	void OnResumeClicked();
+
+	UFUNCTION()
+	void OnUnlockButtonClicked();
+
+	UFUNCTION()
+	void OnToggleButtonClicked();
+
+	UFUNCTION()
+	void OnToolOneButtonClicked();
+
+	UFUNCTION()
+	void OnToolTwoButtonClicked();
+
+	UFUNCTION()
+	void HandleAttributeChanged(
+		UAttributeSetBase* ChangedSet,
+		FName AttributeName,
+		float OldValue,
+		float NewValue);
 };
