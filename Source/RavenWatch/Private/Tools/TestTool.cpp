@@ -95,13 +95,13 @@ void ATestTool::BuildUpgradeTree()
 	CoreCalibration.UpgradeDescription =
 		FText::FromString(TEXT("A basic tool calibration upgrade."));
 	CoreCalibration.UpgradeType = EToolUpgradeType::Minor;
-	CoreCalibration.UpgradeCost = 1;
+	CoreCalibration.UpgradeCost = 10;
 	CoreCalibration.UpgradeModifiers.Add(
 		MakePercentModifier(
 			GET_MEMBER_NAME_CHECKED(
 				UCombatAttributeSet,
 				MovementSpeed),
-			5.0f));
+			15.0f));
 	AddUpgradeNode(CoreCalibration);
 
 	FToolUpgradeNodeConstructorData DamageTuning;
@@ -111,20 +111,20 @@ void ATestTool::BuildUpgradeTree()
 		FText::FromString(
 			TEXT("Improves damage and attack speed."));
 	DamageTuning.UpgradeType = EToolUpgradeType::Minor;
-	DamageTuning.UpgradeCost = 2;
+	DamageTuning.UpgradeCost = 15;
 	DamageTuning.ParentUpgradeIDs.Add(CoreCalibrationID);
 	DamageTuning.UpgradeModifiers.Add(
 		MakePercentModifier(
 			GET_MEMBER_NAME_CHECKED(
 				UCombatAttributeSet,
 				DamageAmount),
-			5.0f));
+			10.0f));
 	DamageTuning.UpgradeModifiers.Add(
 		MakePercentModifier(
 			GET_MEMBER_NAME_CHECKED(
 				UCombatAttributeSet,
 				AttackSpeed),
-			5.0f));
+			10.0f));
 	AddUpgradeNode(DamageTuning);
 
 	FToolUpgradeNodeConstructorData RapidCycle;
@@ -133,8 +133,14 @@ void ATestTool::BuildUpgradeTree()
 	RapidCycle.UpgradeDescription =
 		FText::FromString(TEXT("Enables a faster operating mode."));
 	RapidCycle.UpgradeType = EToolUpgradeType::Major;
-	RapidCycle.UpgradeCost = 2;
+	RapidCycle.UpgradeCost = 20;
 	RapidCycle.bIsToggleable = true;
+	RapidCycle.UpgradeModifiers.Add(
+		MakePercentModifier(
+			GET_MEMBER_NAME_CHECKED(
+				UCombatAttributeSet,
+				AttackSpeed),
+			25.0f));
 	RapidCycle.ParentUpgradeIDs.Add(CoreCalibrationID);
 	RapidCycle.IncompatibleUpgradeIDs.Add(HeavyImpactID);
 	AddUpgradeNode(RapidCycle);
@@ -145,8 +151,14 @@ void ATestTool::BuildUpgradeTree()
 	HeavyImpact.UpgradeDescription =
 		FText::FromString(TEXT("Enables a slower, heavier operating mode."));
 	HeavyImpact.UpgradeType = EToolUpgradeType::Major;
-	HeavyImpact.UpgradeCost = 2;
+	HeavyImpact.UpgradeCost = 20;
 	HeavyImpact.bIsToggleable = true;
+	HeavyImpact.UpgradeModifiers.Add(
+		MakePercentModifier(
+			GET_MEMBER_NAME_CHECKED(
+				UCombatAttributeSet,
+				DamageAmount),
+			25.0f));
 	HeavyImpact.ParentUpgradeIDs.Add(CoreCalibrationID);
 	HeavyImpact.IncompatibleUpgradeIDs.Add(RapidCycleID);
 	AddUpgradeNode(HeavyImpact);
