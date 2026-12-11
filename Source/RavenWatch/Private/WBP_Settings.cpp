@@ -475,6 +475,7 @@ void UWBP_Settings::ApplyPendingGraphicsSettings()
 		GI->bDepthOfFieldEnabled = PendingSettings.bDepthOfField;
 		GI->bBloomEnabled = PendingSettings.bBloom;
 		GI->bMotionBlurEnabled = PendingSettings.bMotionBlur;
+		GI->bDispatcherEnabled = PendingSettings.bDispatcher;
 
 		GI->MasterVolume = PendingSettings.MasterVolume;
 		GI->EffectsVolume = PendingSettings.EffectsVolume;
@@ -615,6 +616,14 @@ void UWBP_Settings::InitializeAdvancedGraphicsSettings()
 		MotionBlurCheckBox->SetIsChecked(bChecked);
 		MotionBlurCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UWBP_Settings::OnMotionBlurChanged);
 	}
+
+	if (DispatcherCheckBox)
+	{
+		const bool bChecked = GI ? GI->bDispatcherEnabled : true;
+		PendingSettings.bDispatcher = bChecked;
+		DispatcherCheckBox->SetIsChecked(bChecked);
+		DispatcherCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &UWBP_Settings::OnDispatcherChanged);
+	}
 }
 
 void UWBP_Settings::OnTextureDetailChanged(FString SelectedItem, ESelectInfo::Type SelectionType)
@@ -682,6 +691,12 @@ void UWBP_Settings::OnDynamicShadowsChanged(bool bIsChecked)
 void UWBP_Settings::OnMotionBlurChanged(bool bIsChecked)
 {
 	PendingSettings.bMotionBlur = bIsChecked;
+	MarkSettingsDirty();
+}
+
+void UWBP_Settings::OnDispatcherChanged(bool bIsChecked)
+{
+	PendingSettings.bDispatcher = bIsChecked;
 	MarkSettingsDirty();
 }
 

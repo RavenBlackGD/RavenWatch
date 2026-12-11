@@ -6,6 +6,8 @@
 #include "ProcLevelGenerator.h"
 #include "ChainGate.h"
 #include "ExitZone.h"
+#include "HazardZone.h"
+#include "Breakable.h"
 #include "AIController.h"
 #include "Animation/AnimSequenceBase.h"
 #include "Animation/AnimInstance.h"
@@ -27,6 +29,7 @@ ASurvivor::ASurvivor()
 
     RescueHoldTime = 2.0f;
     RescuePrompt = NSLOCTEXT("Survivor", "RescuePrompt", "Rescue");
+    BlockedPrompt = NSLOCTEXT("Survivor", "BlockedPrompt", "Clear the way first");
     bInvulnerable = true;
     TeamId = 0;
     bHuntedByEnemies = false;
@@ -94,8 +97,7 @@ void ASurvivor::BeginPlay()
     Super::BeginPlay();
 
     // The interface data is not editable in the Details panel, so fill it from our settings
-    InteractionData.InteractionName = RescuePrompt;
-    InteractionData.InteractionDuration = RescueHoldTime;
+    RefreshPrompt();
 
     // Pawns ignore all damage while this is false, A hunted survivor can always be hurt,
     SetCanBeDamaged(!bInvulnerable || bHuntedByEnemies);
@@ -121,6 +123,9 @@ void ASurvivor::BeginPlay()
 
 void ASurvivor::BeginFocus()
 {
+    // The HUD reads the prompt right after this
+    RefreshPrompt();
+
     // Only trapped survivors get the outline
     if (State == ESurvivorState::Trapped)
     {
@@ -135,6 +140,8 @@ void ASurvivor::EndFocus()
 
 void ASurvivor::BeginInteract()
 {
+    // The player reads the hold time right after this, and the way may have cleared while they looked
+    RefreshPrompt();
     UE_LOG(LogTemp, Log, TEXT("Survivor: %s rescue started."), *GetName());
 }
 
@@ -184,6 +191,12 @@ void ASurvivor::Interact()
         return;
     }
 
+    // Still behind a fire or blocker, so pressing the key only showed the hint
+    if (IsBlockedIn())
+    {
+        return;
+    }
+
     State = ESurvivorState::StandingUp;
     UE_LOG(LogTemp, Log, TEXT("Survivor: %s freed."), *GetName());
 
@@ -214,6 +227,54 @@ void ASurvivor::Interact()
     {
         StartFleeing();
     }
+}
+
+void ASurvivor::AddGuard(AActor* Guard)
+{
+    if (Guard)
+    {
+        Guards.Add(Guard);
+        RefreshPrompt();
+    }
+}
+
+bool ASurvivor::IsBlockedIn() const
+{
+    for (const TWeakObjectPtr<AActor>& Guard : Guards)
+    {
+        const AActor* Actor = Guard.Get();
+        if (!IsValid(Actor))
+        {
+            continue;
+        }
+        if (const AHazardZone* Hazard = Cast<AHazardZone>(Actor))
+        {
+            if (Hazard->IsActive())
+            {
+                return true;
+            }
+            continue;
+        }
+        if (const ABreakable* Blocker = Cast<ABreakable>(Actor))
+        {
+            if (!Blocker->IsBroken())
+            {
+                return true;
+            }
+            continue;
+        }
+        // Anything else holds them in until it is gone
+        return true;
+    }
+    return false;
+}
+
+void ASurvivor::RefreshPrompt()
+{
+    const bool bBlocked = IsBlockedIn();
+    InteractionData.InteractionName = bBlocked ? BlockedPrompt : RescuePrompt;
+    // No hold while blocked, so pressing the key only shows the hint
+    InteractionData.InteractionDuration = bBlocked ? 0.0f : RescueHoldTime;
 }
 
 void ASurvivor::StartFleeing()

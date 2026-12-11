@@ -48,6 +48,10 @@ struct FGameSessionData
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Session")
 	TArray<FSessionAttributeValue> BaseAttributes;
 
+	// Dispatcher calls that only play once a run. Saved with the run.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Session")
+	TArray<FName> SeenCalls;
+
 	void Reset()
 	{
 		CurrentLevelIndex = 0;
@@ -55,6 +59,7 @@ struct FGameSessionData
 		EquippedItems.Empty();
 		InventoryItems.Empty();
 		BaseAttributes.Empty();
+		SeenCalls.Empty();
 	}
 };
 
@@ -170,6 +175,9 @@ public:
 	UPROPERTY(BlueprintReadWrite, Category = "Graphics Settings")
 	bool bMotionBlurEnabled = true;
 
+	UPROPERTY(BlueprintReadWrite, Category = "Gameplay Settings")
+	bool bDispatcherEnabled = true;
+
 	UFUNCTION(BlueprintCallable, Category = "Settings")
 	void SaveCustomSettings();
 
@@ -191,6 +199,10 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Session")
 	bool IsSessionActive() const;
+
+	// True the first time this run asks for Key, false after that
+	UFUNCTION(BlueprintCallable, Category = "Session")
+	bool MarkCallSeen(FName Key);
 
 	UFUNCTION(BlueprintCallable, Category = "Game Flow")
 	void LoadFirstLevel();

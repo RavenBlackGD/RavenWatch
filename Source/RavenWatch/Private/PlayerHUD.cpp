@@ -16,6 +16,7 @@
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Survivor.h"
+#include "HazardZone.h"
 #include "TimerManager.h"
 #include "Engine/Texture2D.h"
 
@@ -77,6 +78,7 @@ void UPlayerHUD::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
     Super::NativeTick(MyGeometry, InDeltaTime);
     UpdateAimTrace();
     UpdateSurvivorMarkers();
+    UpdateHazardMarkers();
     UpdateNextAreaMarker();
 }
 
@@ -243,8 +245,9 @@ void UPlayerHUD::SetObjectiveText(const FText& Text)
 {
     if (ObjectiveText)
     {
+        // An empty objective, like the hub's, hides the line
         ObjectiveText->SetText(Text);
-        ObjectiveText->SetVisibility(ESlateVisibility::HitTestInvisible);
+        ObjectiveText->SetVisibility(Text.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
     }
     // The game mode fires this on every kill, spawn, shelter hit and countdown tick
     RefreshDefendPanel();
@@ -391,6 +394,87 @@ void UPlayerHUD::UpdateSurvivorMarkers()
 
         const ASurvivor* Survivor = Trapped[Index];
         PlaceMarker(Marker, Survivor->GetActorLocation(), Survivor->IsThreatened() ? MarkerThreatColor : MarkerSafeColor);
+    }
+}
+
+void UPlayerHUD::UpdateHazardMarkers()
+{
+    const TSubclassOf<UUserWidget> MarkerClass = HazardMarkerClass ? HazardMarkerClass : SurvivorMarkerClass;
+    if (MarkerLayer == nullptr || MarkerClass == nullptr)
+    {
+        return;
+    }
+
+    APlayerController* PC = GetOwningPlayer();
+    const ARavenGameMode* GameMode = GetWorld() ? GetWorld()->GetAuthGameMode<ARavenGameMode>() : nullptr;
+
+    TArray<AHazardZone*> Active;
+    if (PC && GameMode)
+    {
+        GameMode->GetActiveHazards(Active);
+    }
+
+    const APawn* PlayerPawn = GetOwningPlayerPawn();
+    const FVector PlayerLocation = PlayerPawn ? PlayerPawn->GetActorLocation() : FVector::ZeroVector;
+
+    // Nearest first, then drop the far ones and anything past the cap
+    Active.Sort([&PlayerLocation](const AHazardZone& A, const AHazardZone& B)
+        {
+            return FVector::DistSquared(A.GetActorLocation(), PlayerLocation) < FVector::DistSquared(B.GetActorLocation(), PlayerLocation);
+        });
+
+    if (HazardMarkerMaxDistance > 0.0f)
+    {
+        Active.RemoveAll([this, &PlayerLocation](const AHazardZone* Hazard)
+            {
+                return FVector::Dist(Hazard->GetActorLocation(), PlayerLocation) > HazardMarkerMaxDistance;
+            });
+    }
+    if (MaxHazardMarkers > 0 && Active.Num() > MaxHazardMarkers)
+    {
+        Active.SetNum(MaxHazardMarkers);
+    }
+
+    // Make more markers if needed. They are kept and reused.
+    while (PC && HazardMarkerPool.Num() < Active.Num())
+    {
+        UUserWidget* Marker = CreateWidget<UUserWidget>(PC, MarkerClass);
+        if (Marker == nullptr)
+        {
+            break;
+        }
+        if (UCanvasPanelSlot* NewSlot = MarkerLayer->AddChildToCanvas(Marker))
+        {
+            NewSlot->SetAutoSize(true);
+            NewSlot->SetAlignment(FVector2D(0.5f, 0.5f));
+        }
+        if (HazardIcon)
+        {
+            if (UImage* Icon = Cast<UImage>(Marker->GetWidgetFromName(MarkerIconName)))
+            {
+                Icon->SetBrushFromTexture(HazardIcon);
+                // The widget's own tint would mix with the hazard color
+                Icon->SetBrushTintColor(FSlateColor(FLinearColor::White));
+            }
+        }
+        HazardMarkerPool.Add(Marker);
+    }
+
+    for (int32 Index = 0; Index < HazardMarkerPool.Num(); ++Index)
+    {
+        UUserWidget* Marker = HazardMarkerPool[Index];
+        if (Marker == nullptr)
+        {
+            continue;
+        }
+
+        if (Index >= Active.Num())
+        {
+            Marker->SetVisibility(ESlateVisibility::Collapsed);
+            continue;
+        }
+
+        PlaceMarker(Marker, Active[Index]->GetActorLocation(), HazardMarkerColor);
     }
 }
 

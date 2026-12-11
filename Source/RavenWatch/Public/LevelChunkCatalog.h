@@ -8,6 +8,8 @@
 #include "LevelChunkCatalog.generated.h"
 
 class AActor;
+class UDisasterType;
+class UDamageSet;
 
 // What job a chunk does in a level. New roles go at the end so saved catalogs keep their values.
 UENUM(BlueprintType)
@@ -172,6 +174,76 @@ public:
     void RefreshMarkerCounts();
 };
 
+// Something placed around a spawned actor that has to be cleared to reach it, like fires round a survivor
+USTRUCT(BlueprintType)
+struct FSpawnGuard
+{
+    GENERATED_BODY()
+
+    // What to place, like BP_Fire_Medium or BP_Blocker_Door
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Guard)
+    TSubclassOf<AActor> ActorClass;
+
+    // Fewest to place, when Spacing is 0
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Guard, meta = (ClampMin = "0"))
+    int32 CountMin = 1;
+
+    // Most to place, when Spacing is 0
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Guard, meta = (ClampMin = "0"))
+    int32 CountMax = 1;
+
+    // Gap in cm between neighbours along the arc. Above 0 places as many as fill the arc, so a ring closes by itself.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Guard, meta = (ClampMin = "0.0"))
+    float Spacing = 0.0f;
+
+    // How far out from the actor, picked between these for each one
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Guard)
+    FFloatInterval Distance = FFloatInterval(200.0f, 250.0f);
+
+    // How much of a circle they cover, centred on the way in from the area's start. 360 is a full ring.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Guard, meta = (ClampMin = "0.0", ClampMax = "360.0"))
+    float ArcDegrees = 90.0f;
+
+    // Each is turned up to this many degrees either way round the arc, so rings don't look stamped
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Guard, meta = (ClampMin = "0.0"))
+    float AngleJitter = 8.0f;
+
+    // Kept this far in front of a wall found between the actor and the spot. Closer than Distance Min skips the spot.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Guard, meta = (ClampMin = "0.0"))
+    float WallGap = 60.0f;
+
+    // Faces away from the actor, so a door's front looks out at the player and falls in toward the survivor
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Guard)
+    bool bFaceOutward = true;
+
+    // Turns tried either way round the actor when a spot has no room, before giving up on it
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Guard, meta = (ClampMin = "0"))
+    int32 Retries = 6;
+
+    // Degrees turned on each try
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Guard, meta = (ClampMin = "0.0"))
+    float RetryStep = 15.0f;
+
+    // Above 0 only places it in a gap between walls no wider than this, like a doorway, and centres it there. 0 places it anywhere.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Guard, meta = (ClampMin = "0.0"))
+    float GapWidthMax = 0.0f;
+};
+
+// One way a spawned actor can be guarded. Each actor picks one set by weight.
+USTRUCT(BlueprintType)
+struct FGuardSet
+{
+    GENERATED_BODY()
+
+    // How likely this set is next to the others. An empty set with weight leaves some actors free.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Guard, meta = (ClampMin = "0.0"))
+    float Weight = 1.0f;
+
+    // Everything placed for this set
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Guard)
+    TArray<FSpawnGuard> Guards;
+};
+
 // One kind of actor a mission places on chunk markers after the level is built,
 // like survivors on SurvivorSpot markers or spawners on SpawnerSpot markers
 USTRUCT(BlueprintType)
@@ -214,6 +286,45 @@ struct FMissionSpawnRule
     // Face a random direction. Off uses the marker's facing.
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Spawn)
     bool bRandomYaw = false;
+
+    // Chance each free door room in the area gets one of these before any marker is used. The door is its guard.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Spawn, meta = (ClampMin = "0.0", ClampMax = "1.0"))
+    float DoorRoomChance = 0.0f;
+
+    // Fires, blockers and the like placed around each one. Each picks one set by weight. Empty places none.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Guard)
+    TArray<FGuardSet> GuardSets;
+
+    // How far down in cm to look for the ground under each one before placing guards
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Guard, meta = (ClampMin = "0.0"))
+    float GuardGroundSearch = 1000.0f;
+
+    // Height in cm above that ground where walls between it and each guard are looked for
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Guard, meta = (ClampMin = "0.0"))
+    float GuardWallCheckHeight = 50.0f;
+
+    // How far above and below a guard's spot in cm to look for ground to stand it on
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Guard)
+    FFloatInterval GuardGroundDrop = FFloatInterval(-500.0f, 200.0f);
+};
+
+// Something left behind a chunk barrier's wall for the player to find
+USTRUCT(BlueprintType)
+struct FBarrierReward
+{
+    GENERATED_BODY()
+
+    // Placed at the barrier's reward spot, like the loot chest
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Barrier)
+    TSubclassOf<AActor> ActorClass;
+
+    // A value of 3 is picked three times as often as a value of 1. 0 skips it.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Barrier, meta = (ClampMin = "0.0"))
+    float Weight = 1.0f;
+
+    // Height added above the floor in a door room. A barrier's reward spot sets its own height.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Barrier)
+    float HeightOffset = 0.0f;
 };
 
 // How to build one mission's area of a level. Each Level Preset holds one.
@@ -293,6 +404,30 @@ struct FLevelGenSettings
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Variety, meta = (ClampMin = "0.0", ClampMax = "1.0"))
     float BlockedStreetChance = 0.0f;
 
+    // Chance each chunk barrier, like the one across a dead-end alley, is walled off. 0 is off.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Barrier, meta = (ClampMin = "0.0", ClampMax = "1.0"))
+    float BarrierChance = 0.0f;
+
+    // One is picked for behind each wall. Empty leaves nothing there.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Barrier)
+    TArray<FBarrierReward> BarrierRewards;
+
+    // Ground floor fronts of gutted buildings turned into breakable doors in this area
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Doors)
+    FInt32Interval DoorCount = FInt32Interval(0, 0);
+
+    // Fewest cm between two doors, so they spread through the area
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Doors, meta = (ClampMin = "0.0"))
+    float DoorSpacing = 3000.0f;
+
+    // Fires this close to the spot inside a door are taken away before anything is placed there
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Doors, meta = (ClampMin = "0.0"))
+    float DoorRoomClearRadius = 250.0f;
+
+    // One is picked for each door room nobody was placed in. Empty leaves it bare.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Doors)
+    TArray<FBarrierReward> DoorRewards;
+
     // Actors placed on chunk markers once the chunks load, before the mission starts
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Spawns)
     TArray<FMissionSpawnRule> SpawnRules;
@@ -308,6 +443,18 @@ struct FMapGenSettings
     // The chunk set every area is built from
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Chunks)
     TObjectPtr<ULevelChunkCatalog> Catalog = nullptr;
+
+    // Themes every area is built from, in place of each Level Preset's own. Empty leaves each preset's choice.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Chunks, meta = (Categories = "Theme"))
+    FGameplayTagContainer Themes;
+
+    // One is picked each run to have already torn through the city. Empty leaves the city as the chunks were built.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Damage)
+    TArray<TObjectPtr<UDisasterType>> Disasters;
+
+    // The damaged pieces and materials a disaster swaps in
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Damage)
+    TObjectPtr<UDamageSet> DamageSet = nullptr;
 
     // Fill empty cells with Filler chunks and ring the map with Border chunks
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Chunks)

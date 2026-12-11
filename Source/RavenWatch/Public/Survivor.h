@@ -92,6 +92,13 @@ public:
     UFUNCTION(BlueprintPure, Category = Survivor)
     bool IsThreatened() const;
 
+    // Called by the level generator for each fire or blocker placed around them. They can't be freed until all are cleared.
+    void AddGuard(AActor* Guard);
+
+    // True while a fire or blocker placed around them is still up
+    UFUNCTION(BlueprintPure, Category = Survivor)
+    bool IsBlockedIn() const;
+
 protected:
 
     // Called when the game starts or when spawned
@@ -107,6 +114,10 @@ protected:
     // Shown after [E] on the HUD
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Rescue)
     FText RescuePrompt;
+
+    // Shown after [E] instead of Rescue Prompt while a fire or blocker around them is still up
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Rescue)
+    FText BlockedPrompt;
 
     // True means nothing can hurt them. Ambush missions turn this off.
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Rescue)
@@ -227,6 +238,12 @@ private:
 
     // Set by the game mode on Escort missions
     bool bFollowsPlayer;
+
+    // Fires and blockers around them. Each counts as cleared once it is out, broken or gone.
+    TArray<TWeakObjectPtr<AActor>> Guards;
+
+    // Shows Blocked Prompt and turns off the hold while they are blocked in
+    void RefreshPrompt();
 
     // Keeps them moving after the player and checks for an exit zone
     FTimerHandle FollowTimerHandle;

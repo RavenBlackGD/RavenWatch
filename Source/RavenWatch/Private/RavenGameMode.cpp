@@ -5,6 +5,7 @@
 #include "BaseEnemyController.h"
 #include "Components/CapsuleComponent.h"
 #include "NavigationSystem.h"
+#include "NavigationPath.h"
 #include "TimerManager.h"
 #include "BasePlayer.h"
 #include "BaseSpawner.h"
@@ -14,8 +15,12 @@
 #include "ProcLevelGenerator.h"
 #include "MissionMarker.h"
 #include "WBP_EndResults.h"
+#include "WBP_Dispatcher.h"
+#include "DisasterDamage.h"
+#include "NameGenerator.h"
 #include "ChainGate.h"
 #include "ExitZone.h"
+#include "HazardZone.h"
 #include "CodeGameInstance.h"
 #include "MissionDefinition.h"
 #include "Blueprint/UserWidget.h"
@@ -34,6 +39,8 @@ ARavenGameMode::ARavenGameMode()
     TotalSurvivors = 0;
     SurvivorsSaved = 0;
     SurvivorsLost = 0;
+    TotalHazards = 0;
+    HazardsCleared = 0;
     bAmbushSurvivors = false;
     AmbushEnemyClass = nullptr;
     AmbushChance = 1.0f;
@@ -59,6 +66,14 @@ ARavenGameMode::ARavenGameMode()
     NextAreaAlertFormat = NSLOCTEXT("Objective", "NextAreaAlert", "Objective complete! The way to {Mission} is open");
     ObjectiveNextAreaFormat = NSLOCTEXT("Objective", "NextArea", "Head to the next area: {Mission}");
     ObjectiveExitFormat = NSLOCTEXT("Objective", "Exit", "Reach the exit");
+    ObjectiveHazardsFormat = NSLOCTEXT("Objective", "Hazards", "Fires out: {Cleared} / {Hazards}");
+    ObjectiveHazardsAndRescueFormat = NSLOCTEXT("Objective", "HazardsAndRescue", "{Hazards}\n{Rescue}");
+    HazardReachExtent = FVector(250.0f, 250.0f, 300.0f);
+    DispatcherTitleFormat = NSLOCTEXT("Dispatcher", "Title", "Raven Watch Dispatch: {Disaster}");
+    bPauseForDispatcher = true;
+    DispatcherOnceKey = NAME_None;
+    DispatcherZOrder = 50;
+    bRepeatBriefingInChain = false;
     bShowExitWaypoint = true;
     bReachedExit = false;
     ObjectiveEscortFormat = NSLOCTEXT("Objective", "Escort", "Survivors escorted: {Saved} / {Total}");
@@ -83,6 +98,8 @@ void ARavenGameMode::BeginPlay()
     TotalSurvivors = 0;
     SurvivorsSaved = 0;
     SurvivorsLost = 0;
+    TotalHazards = 0;
+    HazardsCleared = 0;
     bObjectiveWon = false;
     bPlayerLost = false;
     bTrackingObjective = false;
@@ -165,6 +182,11 @@ void ARavenGameMode::StartMission()
         RegisterExitZone(*It);
     }
 
+    for (TActorIterator<AHazardZone> It(World); It; ++It)
+    {
+        RegisterHazard(*It);
+    }
+
     // Already bound in BeginPlay. Again here in case the player spawned late. It never binds twice.
     BindPlayerDeath();
 
@@ -199,6 +221,11 @@ void ARavenGameMode::BeginObjective()
         UE_LOG(LogTemp, Warning, TEXT("RavenGameMode: End rule is %s but no exit zone is in the level. Add one with a spawn rule. The level cannot be won."), *UEnum::GetDisplayValueAsText(EndRule).ToString());
     }
 
+    if (EndRule == EMissionEndRule::ClearHazards && TotalHazards == 0)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RavenGameMode: End rule is Clear Hazards but no hazards are in the level. Add them with a spawn rule or guard set. The level cannot be won."));
+    }
+
     if (EndRule == EMissionEndRule::DefendShelter)
     {
         StartDefend();
@@ -210,6 +237,7 @@ void ARavenGameMode::BeginObjective()
     }
 
     BroadcastObjective();
+    ShowDispatcher();
 }
 
 void ARavenGameMode::SetUpChain()
@@ -309,10 +337,13 @@ void ARavenGameMode::HandleEnteredNextArea()
     }
     CountedTargets.Reset();
     CountedSurvivors.Reset();
+    CountedHazards.Reset();
     LivingTargets = 0;
     TotalSurvivors = 0;
     SurvivorsSaved = 0;
     SurvivorsLost = 0;
+    TotalHazards = 0;
+    HazardsCleared = 0;
     bTrackingObjective = false;
     for (const TWeakObjectPtr<AExitZone>& Zone : ExitZones)
     {
@@ -349,6 +380,10 @@ void ARavenGameMode::HandleEnteredNextArea()
         {
             RegisterExitZone(Zone);
         }
+        else if (AHazardZone* Hazard = Cast<AHazardZone>(Actor))
+        {
+            RegisterHazard(Hazard);
+        }
     }
 
     // Gets the area after this one ready, if the chain goes on
@@ -383,6 +418,16 @@ void ARavenGameMode::CopyRulesFrom(const ARavenGameMode* Rules)
     EscortSurvivorClass = Rules->EscortSurvivorClass;
     EscortSurvivorCount = Rules->EscortSurvivorCount;
     EscortSpawnRadius = Rules->EscortSpawnRadius;
+    ObjectiveHazardsFormat = Rules->ObjectiveHazardsFormat;
+    ObjectiveHazardsAndRescueFormat = Rules->ObjectiveHazardsAndRescueFormat;
+    HazardReachExtent = Rules->HazardReachExtent;
+    DispatcherClass = Rules->DispatcherClass;
+    DispatcherTitleFormat = Rules->DispatcherTitleFormat;
+    DispatcherOrdersFormat = Rules->DispatcherOrdersFormat;
+    bPauseForDispatcher = Rules->bPauseForDispatcher;
+    bRepeatBriefingInChain = Rules->bRepeatBriefingInChain;
+    DispatcherOnceKey = Rules->DispatcherOnceKey;
+    DispatcherZOrder = Rules->DispatcherZOrder;
 }
 
 bool ARavenGameMode::IsInCurrentArea(const AActor* Actor) const
@@ -688,6 +733,84 @@ void ARavenGameMode::HandleSurvivorFinished(ASurvivor* Survivor, bool bEscaped)
     CheckObjective();
 }
 
+void ARavenGameMode::RegisterHazard(AHazardZone* Hazard)
+{
+    if (Hazard == nullptr || !Hazard->CountsForObjective() || CountedHazards.Contains(Hazard))
+    {
+        return;
+    }
+
+    // A fire inside a wreck the player can't get into still burns, but the mission doesn't ask for it
+    if (EndRule == EMissionEndRule::ClearHazards && !CanReachHazard(*Hazard))
+    {
+        return;
+    }
+
+    CountedHazards.Add(Hazard);
+    TotalHazards++;
+
+    // One already out still counts, as cleared
+    if (!Hazard->IsActive())
+    {
+        HazardsCleared++;
+        return;
+    }
+    Hazard->OnHazardCleared.AddDynamic(this, &ARavenGameMode::HandleHazardCleared);
+}
+
+void ARavenGameMode::GetActiveHazards(TArray<AHazardZone*>& OutHazards) const
+{
+    OutHazards.Reset();
+    // Only a mission about putting fires out marks them
+    if (EndRule != EMissionEndRule::ClearHazards)
+    {
+        return;
+    }
+    for (const TWeakObjectPtr<AActor>& Counted : CountedHazards)
+    {
+        AHazardZone* Hazard = Cast<AHazardZone>(Counted.Get());
+        if (Hazard && Hazard->IsActive())
+        {
+            OutHazards.Add(Hazard);
+        }
+    }
+}
+
+bool ARavenGameMode::CanReachHazard(const AHazardZone& Hazard) const
+{
+    UWorld* World = GetWorld();
+    UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World);
+    const APawn* Player = UGameplayStatics::GetPlayerPawn(World, 0);
+
+    // With no navmesh or player to test from, it counts as before
+    if (Nav == nullptr || Player == nullptr)
+    {
+        return true;
+    }
+
+    FNavLocation Goal;
+    if (!Nav->ProjectPointToNavigation(Hazard.GetActorLocation(), Goal, HazardReachExtent))
+    {
+        return false;
+    }
+    const UNavigationPath* Path = UNavigationSystemV1::FindPathToLocationSynchronously(World, Player->GetActorLocation(), Goal.Location);
+    return Path && Path->IsValid() && !Path->IsPartial();
+}
+
+void ARavenGameMode::HandleHazardCleared(AHazardZone* Hazard)
+{
+    // A hazard from an earlier mission cleared after the next one started doesn't count
+    if (Hazard == nullptr || !CountedHazards.Contains(Hazard))
+    {
+        return;
+    }
+
+    HazardsCleared++;
+    UE_LOG(LogTemp, Log, TEXT("RavenGameMode: Hazards cleared %d of %d."), HazardsCleared, TotalHazards);
+
+    CheckObjective();
+}
+
 void ARavenGameMode::HandleSurvivorFreed(ASurvivor* Survivor)
 {
     // Escort waves start with the first survivor freed. The waypoint to the exit shows from now on.
@@ -825,12 +948,7 @@ FText ARavenGameMode::GetObjectiveText() const
         return FText::Format(ObjectiveNextAreaFormat, NextArgs);
     }
 
-    FFormatNamedArguments Args;
-    Args.Add(TEXT("Remaining"), FMath::Max(LivingTargets, 0));
-    Args.Add(TEXT("Saved"), SurvivorsSaved);
-    Args.Add(TEXT("Total"), TotalSurvivors);
-    Args.Add(TEXT("Lost"), SurvivorsLost);
-    Args.Add(TEXT("Needed"), MinSurvivorsSaved);
+    const FFormatNamedArguments Args = GetObjectiveArgs();
 
     const FText Enemies = FText::Format(ObjectiveEnemiesFormat, Args);
 
@@ -874,9 +992,114 @@ FText ARavenGameMode::GetObjectiveText() const
         return FText::Format(ObjectiveHoldoutFormat, TimeArgs);
     }
 
+    case EMissionEndRule::ClearHazards:
+    {
+        // The rescue line shows under it only when there are survivors to save
+        const FText Hazards = FText::Format(ObjectiveHazardsFormat, Args);
+        if (TotalSurvivors == 0)
+        {
+            return Hazards;
+        }
+        FFormatNamedArguments Lines;
+        Lines.Add(TEXT("Hazards"), Hazards);
+        Lines.Add(TEXT("Rescue"), Rescue);
+        return FText::Format(ObjectiveHazardsAndRescueFormat, Lines);
+    }
+
     case EMissionEndRule::ClearEnemies:
     default:
         return Enemies;
+    }
+}
+
+FFormatNamedArguments ARavenGameMode::GetObjectiveArgs() const
+{
+    FFormatNamedArguments Args;
+    Args.Add(TEXT("Remaining"), FMath::Max(LivingTargets, 0));
+    Args.Add(TEXT("Saved"), SurvivorsSaved);
+    Args.Add(TEXT("Total"), TotalSurvivors);
+    Args.Add(TEXT("Lost"), SurvivorsLost);
+    Args.Add(TEXT("Needed"), MinSurvivorsSaved);
+    Args.Add(TEXT("Cleared"), HazardsCleared);
+    Args.Add(TEXT("Hazards"), TotalHazards);
+    const int32 Seconds = GetHoldoutSecondsLeft();
+    Args.Add(TEXT("Time"), FText::FromString(FString::Printf(TEXT("%d:%02d"), Seconds / 60, Seconds % 60)));
+    return Args;
+}
+
+void ARavenGameMode::ShowDispatcher()
+{
+    UWorld* World = GetWorld();
+    APlayerController* PlayerController = World ? World->GetFirstPlayerController() : nullptr;
+    if (!DispatcherClass || DispatcherOrdersFormat.IsEmpty() || PlayerController == nullptr)
+    {
+        return;
+    }
+
+    // Players who turned the dispatcher off in the settings get no calls
+    UCodeGameInstance* GameInstance = GetGameInstance<UCodeGameInstance>();
+    if (GameInstance && !GameInstance->bDispatcherEnabled)
+    {
+        return;
+    }
+
+    // A one-time call stays quiet once this run has heard it
+    if (!DispatcherOnceKey.IsNone() && GameInstance && !GameInstance->MarkCallSeen(DispatcherOnceKey))
+    {
+        return;
+    }
+
+    UWBP_Dispatcher* Call = CreateWidget<UWBP_Dispatcher>(PlayerController, DispatcherClass);
+    if (Call == nullptr)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RavenGameMode: CreateWidget failed for DispatcherClass."));
+        return;
+    }
+
+    // What hit the city comes from the disaster the generator picked, what to do from this mission's rules.
+    // Later missions of a chain are on the same map, so they skip what hit the city unless told to repeat it.
+    const UDisasterType* Disaster = Generator ? Generator->GetDisaster() : nullptr;
+    const bool bShowBriefing = Disaster && (CurrentArea == 0 || bRepeatBriefingInChain);
+    FFormatNamedArguments TitleArgs;
+    TitleArgs.Add(TEXT("Disaster"), Disaster ? Disaster->DisplayName : FText::GetEmpty());
+    Call->ShowCall(FText::Format(DispatcherTitleFormat, TitleArgs), bShowBriefing ? GetBriefingText(*Disaster) : FText::GetEmpty(), FText::Format(DispatcherOrdersFormat, GetObjectiveArgs()));
+    Call->OnClosed.AddDynamic(this, &ARavenGameMode::HandleDispatcherClosed);
+    Call->AddToViewport(DispatcherZOrder);
+
+    FInputModeUIOnly InputMode;
+    InputMode.SetWidgetToFocus(Call->TakeWidget());
+    InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+    PlayerController->SetInputMode(InputMode);
+    PlayerController->bShowMouseCursor = true;
+    if (bPauseForDispatcher)
+    {
+        UGameplayStatics::SetGamePaused(this, true);
+    }
+}
+
+FText ARavenGameMode::GetBriefingText(const UDisasterType& Disaster) const
+{
+    // Seeded by the level, so a chain or a replay of the same map names the same people
+    FRandomStream Stream(Generator ? Generator->GetUsedSeed() : 0);
+    FFormatNamedArguments Args;
+    for (const TPair<FString, TObjectPtr<UNameGenerator>>& Entry : Disaster.BriefingNames)
+    {
+        if (Entry.Value)
+        {
+            Args.Add(Entry.Key, FText::FromString(Entry.Value->MakeName(Stream)));
+        }
+    }
+    return FText::Format(Disaster.Briefing, Args);
+}
+
+void ARavenGameMode::HandleDispatcherClosed()
+{
+    UGameplayStatics::SetGamePaused(this, false);
+    if (APlayerController* PlayerController = GetWorld()->GetFirstPlayerController())
+    {
+        PlayerController->SetInputMode(FInputModeGameOnly());
+        PlayerController->bShowMouseCursor = false;
+        PlayerController->FlushPressedKeys();
     }
 }
 
@@ -948,6 +1171,15 @@ void ARavenGameMode::CheckObjective()
         // Losing is handled by player death
         bWin = bHoldoutDone;
         break;
+
+    case EMissionEndRule::ClearHazards:
+    {
+        // Every hazard out, and every survivor finished with enough saved. A level with no survivors only needs the hazards.
+        const bool bHazardsCleared = TotalHazards > 0 && HazardsCleared >= TotalHazards;
+        bWin = bHazardsCleared && (TotalSurvivors == 0 || (bSurvivorsFinished && bEnoughSaved));
+        bLose = bSurvivorsFinished && !bEnoughSaved;
+        break;
+    }
     }
 
     if (bLose)

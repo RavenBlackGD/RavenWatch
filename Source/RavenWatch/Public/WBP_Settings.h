@@ -42,6 +42,8 @@ struct FPendingGraphicsSettings
 	float EffectsVolume = 100.0f;
 	float MusicVolume = 100.0f;
 	float VoiceVolume = 100.0f;
+
+	bool bDispatcher = true;
 };
 
 /**
@@ -140,6 +142,10 @@ protected:
 	UPROPERTY(meta = (BindWidget))
 	UCheckBox* MotionBlurCheckBox;
 
+	// Turns the dispatcher's calls on and off
+	UPROPERTY(meta = (BindWidgetOptional))
+	UCheckBox* DispatcherCheckBox;
+
 	// --- Save Status Switcher (Index 0 = Saved, Index 1 = Unsaved) ---
 	UPROPERTY(meta = (BindWidgetOptional))
 	UWidgetSwitcher* SaveStatusSwitcher;
@@ -216,6 +222,9 @@ protected:
 
 	UFUNCTION()
 	void OnMotionBlurChanged(bool bIsChecked);
+
+	UFUNCTION()
+	void OnDispatcherChanged(bool bIsChecked);
 
 private:
 	TArray<FIntPoint> SupportedResolutions;

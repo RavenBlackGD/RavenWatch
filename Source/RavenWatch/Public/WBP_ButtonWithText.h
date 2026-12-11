@@ -32,6 +32,9 @@ public:
 	FOnWidgetClickResponseSignature WidgetClickResponceEvent;
 
 	void FocusInnerButton();
+
+	// Changes the label after the button is built
+	void SetInfo(const FText& NewInfo);
 protected:
 	virtual void NativePreConstruct() override;
 	virtual void NativeConstruct() override;

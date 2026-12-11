@@ -99,6 +99,9 @@ protected:
     // Places a marker over every trapped survivor, or on the screen edge pointing at them
     void UpdateSurvivorMarkers();
 
+    // Places a marker over every hazard the mission counts that is still active, like a fire
+    void UpdateHazardMarkers();
+
     // Shows one marker at a world location with its distance, or on the screen edge with an arrow when off-screen
     void PlaceMarker(UUserWidget* Marker, const FVector& WorldLocation, const FLinearColor& Color);
 
@@ -172,6 +175,30 @@ protected:
     // Markers made so far, reused every frame
     UPROPERTY()
     TArray<UUserWidget*> MarkerPool;
+
+    // Widget Blueprint for hazard markers. Uses Survivor Marker Class when empty.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "HUD|Hazard Markers")
+    TSubclassOf<UUserWidget> HazardMarkerClass;
+
+    // Icon put in the marker's icon Image, like a flame. Keeps the widget's own icon when empty.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "HUD|Hazard Markers")
+    TObjectPtr<UTexture2D> HazardIcon;
+
+    // Icon and arrow color for hazard markers
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "HUD|Hazard Markers")
+    FLinearColor HazardMarkerColor = FLinearColor(1.0f, 0.45f, 0.05f, 1.0f);
+
+    // Show only this many of the nearest hazards. 0 shows all.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "HUD|Hazard Markers", meta = (ClampMin = "0"))
+    int32 MaxHazardMarkers = 0;
+
+    // Hide markers for hazards farther than this, in cm. 0 shows them at any distance.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "HUD|Hazard Markers", meta = (ClampMin = "0.0"))
+    float HazardMarkerMaxDistance = 0.0f;
+
+    // Hazard markers made so far, reused every frame
+    UPROPERTY()
+    TArray<UUserWidget*> HazardMarkerPool;
 
     // Must be named exactly HealthBar in the Widget Blueprint
     UPROPERTY(meta = (BindWidget))

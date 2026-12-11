@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "LevelChunkCatalog.h"
+#include "ThemeScatter.h"
 #include "ProcLevelGenerator.generated.h"
 
 class ULevelStreamingDynamic;
@@ -17,6 +18,13 @@ class AChunkWalkEnd;
 class AChunkEdgeFront;
 class UStaticMesh;
 class UMaterialInterface;
+class UChunkThemeKit;
+class ULevel;
+class UDisasterType;
+struct FDamageLevel;
+class AStaticMeshActor;
+class AMissionMarker;
+struct FBreakableLook;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FLevelReady);
 
@@ -69,6 +77,10 @@ public:
     // The seed this run used. A mission's Fixed Seed set to it builds the same level again.
     UFUNCTION(BlueprintPure, Category = Generation)
     int32 GetUsedSeed() const { return UsedSeed; }
+
+    // What tore through the city this run. Null when the map has no disasters.
+    UFUNCTION(BlueprintPure, Category = Generation)
+    UDisasterType* GetDisaster() const { return Disaster; }
 
     // Places an area's spawn rules and returns what it placed. Area 0 is placed when the level loads.
     // The game mode calls this for each later area when its mission starts. Each area only spawns once.
@@ -137,6 +149,16 @@ private:
         int32 Turns = 0;
     };
 
+    // A traced spot on a chunk and the curb or wall beside it, if any
+    struct FScatterSpot
+    {
+        EScatterSpot Kind = EScatterSpot::Road;
+        FVector Location = FVector::ZeroVector;
+        // Toward the curb or wall, zero in the open
+        FVector Edge = FVector::ZeroVector;
+        float EdgeDistance = 0.0f;
+    };
+
     void Generate();
     bool FilterChunks(const FLevelGenSettings& For, TArray<int32>& OutUsable) const;
     bool BuildLayout(FRandomStream& Stream);
@@ -163,6 +185,12 @@ private:
     void RevealNextChunk();
     void FinishLoading();
     void ApplySpawnRules(int32 Area);
+    // Picks one of the rule's guard sets by weight and places it around Target, trying another set if it finds no room
+    void PlaceGuards(const FMissionSpawnRule& Rule, AActor* Target, int32 Area, FRandomStream& Stream);
+    // Places one set on the side facing the way in. Returns how many went down.
+    int32 PlaceGuardSet(const FMissionSpawnRule& Rule, const FGuardSet& Set, AActor* Target, int32 Area, FRandomStream& Stream);
+    // Finds ground for one guard at this angle and distance, or false if there is no room
+    bool FindGuardSpot(const FMissionSpawnRule& Rule, const FSpawnGuard& Guard,const FVector& Centre, float Yaw, float Reach, const FCollisionQueryParams& Params, FVector& OutSpot) const;
     void FacePlayerAlongStart();
     void PlaceGates();
     void PickBlockedStreets(FRandomStream& Stream);
@@ -174,6 +202,49 @@ private:
     void JoinWalkEnds();
     bool PlaceWalkJoin(const AChunkWalkEnd& End, float Step) const;
     AActor* SpawnWalkPiece(UStaticMesh* Mesh, const FVector& Location, const FRotator& Rotation, const FVector& Scale, UMaterialInterface* Material) const;
+    void PlaceDisaster(FRandomStream& Stream);
+    const FDamageLevel* DamageAt(const FVector& Location) const;
+    int32 DamageLevelAt(const FVector& Location) const;
+    // A damaged front piece left standing, and which way its face looks
+    struct FStandingPiece
+    {
+        TWeakObjectPtr<AActor> Actor;
+        FBox Box;
+        FVector Facing;
+        const FBreakableLook* Door = nullptr;
+    };
+
+    // A front piece that can become a door, and the gutted room behind it
+    struct FDoorRoom
+    {
+        TWeakObjectPtr<AActor> Piece;
+        const FBreakableLook* Look = nullptr;
+        FVector Room = FVector::ZeroVector;
+        float Yaw = 0.0f;
+        // Where the room meets the core, and how deep, wide and tall it is
+        FVector Back = FVector::ZeroVector;
+        float Depth = 0.0f;
+        float HalfWidth = 0.0f;
+        float Height = 0.0f;
+        UMaterialInterface* WallMaterial = nullptr;
+        int32 Area = INDEX_NONE;
+        bool bFilled = false;
+    };
+    void ApplyDamage();
+    void DropUnsupported(TArray<FStandingPiece>& Standing) const;
+    bool WreckCore(AStaticMeshActor& Core, int32 Index, const TArray<FStandingPiece>& Standing, FRandomStream& Stream, TArray<FDoorRoom>& Doorways) const;
+    void PlaceDoors(TArray<FDoorRoom>& Doorways);
+    void CloseDoorRoom(const FDoorRoom& Room) const;
+    bool LeavesWayIn(const FBreakableLook& Look, const FVector& Scale);
+    bool IsRoomClear(const FDoorRoom& Room, const AActor& Piece) const;
+    void FillDoorRooms(int32 Area);
+    void ScatterChunks();
+    void PlaceBarriers();
+    void ScatterChunk(const ULevel& Level, const UChunkThemeKit& Kit, const UThemeScatter& Scatter, FRandomStream& Stream, const FVector& Centre, const TArray<FVector>& Clear, TMap<FName, int32>& Counts) const;
+    TOptional<FScatterSpot> FindScatterSpot(const UChunkThemeKit& Kit, const UThemeScatter& Scatter, const FVector& Point) const;
+    bool IsSpotFree(const FVector& Location, float Spacing, float Clearance, const TArray<FVector>& Taken, const TArray<FVector>& Clear) const;
+    TOptional<FVector> PlaceScatterPiece(UStaticMesh& Mesh, const FScatterGroup& Group, const UThemeScatter& Scatter, const FScatterSpot& Spot, FRandomStream& Stream) const;
+    TOptional<FVector> PlaceBody(const UThemeScatter& Scatter, const FVector& Location, FRandomStream& Stream) const;
     void FitKillVolume();
     void FitNavBounds();
     FVector2D FitVolumeToLayout(AVolume* Volume, float Margin) const;
@@ -205,6 +276,12 @@ private:
     UPROPERTY()
     TArray<TObjectPtr<AActor>> SpawnedActors;
 
+    // Markers behind a barrier's wall. Spawn rules skip them.
+    TSet<const AMissionMarker*> SealedMarkers;
+
+    // Doors placed into gutted buildings, and whether anything has gone in behind each yet
+    TArray<FDoorRoom> DoorRooms;
+
     FTimerHandle NavTimer;
 
     // Chunks still to load, in reveal order, and the next one up
@@ -216,4 +293,16 @@ private:
     bool bChunksSettled = false;
     int32 UsedSeed;
     bool bLevelReady;
+
+    // The disaster picked this run and the lines it left, each a single point for an impact
+    struct FDisasterMark
+    {
+        TArray<FVector2D> Points;
+        float Core = 0.0f;
+        float Reach = 1.0f;
+    };
+    UPROPERTY()
+    TObjectPtr<UDisasterType> Disaster;
+    TArray<FDisasterMark> DisasterMarks;
+    FVector2D DamageNoiseOffset = FVector2D::ZeroVector;
 };

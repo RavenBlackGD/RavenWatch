@@ -16,9 +16,12 @@ class AShelter;
 class ULevelGenPreset;
 class AMissionMarker;
 class AProcLevelGenerator;
+class UWBP_Dispatcher;
 class AChainGate;
 class AExitZone;
 class UMissionDefinition;
+class AHazardZone;
+class UDisasterType;
 
 // What has to be done before the level is won
 UENUM(BlueprintType)
@@ -43,7 +46,10 @@ enum class EMissionEndRule : uint8
     Survive             UMETA(DisplayName = "Timed Holdout"),
 
     // The player starts with survivors following them. Lead at least MinSurvivorsSaved into an exit zone. Lost if too many die.
-    EscortSurvivors     UMETA(DisplayName = "Escort Survivors")
+    EscortSurvivors     UMETA(DisplayName = "Escort Survivors"),
+
+    // Every hazard in the area cleared, like fires put out. Survivors, if any, must also be finished with at least MinSurvivorsSaved out.
+    ClearHazards        UMETA(DisplayName = "Clear Hazards")
 };
 
 // One wave of the Establish Shelter mission
@@ -142,11 +148,20 @@ public:
     // Listens for the player reaching this exit zone. Only Reach the Exit missions use it.
     void RegisterExitZone(AExitZone* Zone);
 
+    // Counts this hazard toward Clear Hazards and listens for it being cleared
+    void RegisterHazard(AHazardZone* Hazard);
+
+    // True when the player has a full path to the hazard on the navmesh
+    bool CanReachHazard(const AHazardZone& Hazard) const;
+
     // True when enemies on this mission go after survivors
     bool DoEnemiesHuntSurvivors() const { return bEnemiesHuntSurvivors; }
 
     // Survivors still in the level and alive, trapped or running
     void GetLivingSurvivors(TArray<ASurvivor*>& OutSurvivors) const;
+
+    // Hazards this mission counts that are still burning
+    void GetActiveHazards(TArray<AHazardZone*>& OutHazards) const;
 
     // Counts the level's enemies, spawners, survivors and player, then starts the objective.
 // Runs from BeginPlay, or from the level generator once a generated level is ready.
@@ -243,6 +258,18 @@ protected:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Objective|Text")
     FText ObjectiveExitFormat;
 
+    // Clear Hazards objective line. {Cleared} and {Hazards} are hazard counts, so each mission can name its own, like fires or ice.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Objective|Text")
+    FText ObjectiveHazardsFormat;
+
+    // Clear Hazards objective when there are survivors too. {Hazards} is the line above, {Rescue} the survivor line.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Objective|Text")
+    FText ObjectiveHazardsAndRescueFormat;
+
+    // Clear Hazards only counts hazards the player can walk to. This is how far round each one to look for ground the player can reach.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Objective")
+    FVector HazardReachExtent;
+
     // Escort Survivors objective line. {Saved} and {Total} are survivor counts.
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Objective|Text")
     FText ObjectiveEscortFormat;
@@ -250,6 +277,34 @@ protected:
     // Timed Holdout objective line. {Time} is the time left as m:ss.
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Objective|Text")
     FText ObjectiveHoldoutFormat;
+
+    // The dispatcher's call when a mission starts. Empty skips it.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Dispatcher)
+    TSubclassOf<UWBP_Dispatcher> DispatcherClass;
+
+    // Top line of the call. {Disaster} is the name of what hit the city.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Dispatcher)
+    FText DispatcherTitleFormat;
+
+    // What the dispatcher tells the player to do. Takes the same values as the objective lines, like {Hazards}, {Total} and {Time}. Empty skips the call.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Dispatcher, meta = (MultiLine = true))
+    FText DispatcherOrdersFormat;
+
+    // Stops the game while the call is up
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Dispatcher)
+    bool bPauseForDispatcher;
+
+    // Later missions of a chain repeat what hit the city before their orders. Off shows only the orders.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Dispatcher)
+    bool bRepeatBriefingInChain;
+
+    // Set to play the call only the first time this run. Calls that share a name count as one. None plays it every time.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Dispatcher)
+    FName DispatcherOnceKey;
+
+    // Draw order of the call. Above the HUD (0) so the crosshair stays behind it, below the menus (100).
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = Dispatcher)
+    int32 DispatcherZOrder;
 
     // The player reached the next area's start. Starts the next mission.
     UFUNCTION()
@@ -311,6 +366,20 @@ protected:
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = Objective)
     int32 SurvivorsLost;
+
+    // Hazards this mission counts, and how many are cleared
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = Objective)
+    int32 TotalHazards;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = Objective)
+    int32 HazardsCleared;
+
+    // Hazards already added to TotalHazards
+    TSet<TWeakObjectPtr<AActor>> CountedHazards;
+
+    // A counted hazard was put out or otherwise cleared
+    UFUNCTION()
+    void HandleHazardCleared(AHazardZone* Hazard);
 
     // A survivor escaped (true) or died (false)
     UFUNCTION()
@@ -529,6 +598,18 @@ private:
 
     // Checks the counts and starts the End Rule. Used by every mission of a chain.
     void BeginObjective();
+
+    // The values the objective lines and the dispatcher's orders are filled from
+    FFormatNamedArguments GetObjectiveArgs() const;
+
+    // Puts up the dispatcher's call for the mission that just began
+    void ShowDispatcher();
+
+    // The disaster's briefing with its names filled in
+    FText GetBriefingText(const UDisasterType& Disaster) const;
+
+    UFUNCTION()
+    void HandleDispatcherClosed();
 
     // True if the actor is in the area the current mission plays in. Always true without a chain.
     bool IsInCurrentArea(const AActor* Actor) const;

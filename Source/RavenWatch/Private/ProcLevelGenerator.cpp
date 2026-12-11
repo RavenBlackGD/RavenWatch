@@ -10,8 +10,14 @@
 #include "ChainGate.h"
 #include "ChunkSideStub.h"
 #include "ChunkThemeKit.h"
+#include "DisasterDamage.h"
+#include "Survivor.h"
+#include "ChunkBarrier.h"
+#include "Breakable.h"
+#include "HazardZone.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
+#include "Engine/CollisionProfile.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SceneComponent.h"
@@ -25,6 +31,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "NavigationSystem.h"
 #include "NavMesh/NavMeshBoundsVolume.h"
+#include "EngineUtils.h"
 #include "TimerManager.h"
 
 namespace
@@ -179,8 +186,17 @@ void AProcLevelGenerator::Generate()
         UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: Chaining mission %s, preset %s, as area %d."), *Next->GetName(), *Next->LevelPreset->GetName(), Areas.Num());
     }
 
+    if (!Map.Themes.IsEmpty())
+    {
+        UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: Map themes %s replace every preset's."), *Map.Themes.ToStringSimple());
+    }
     for (FGeneratedArea& Area : Areas)
     {
+        // The map's themes replace every preset's when set
+        if (!Map.Themes.IsEmpty())
+        {
+            Area.Settings.Themes = Map.Themes;
+        }
         if (!FilterChunks(Area.Settings, Area.UsableChunks))
         {
             return;
@@ -1444,6 +1460,15 @@ void AProcLevelGenerator::FinishLoading()
     // Sidewalks that meet across a chunk edge with their fronts out of line get a slab joining them
     JoinWalkEnds();
 
+    // The disaster's damage goes on once every front that will show is showing
+    ApplyDamage();
+
+    // Each theme's wrecks, rubble and bodies go down before the mission's actors, and the navmesh below builds round them
+    ScatterChunks();
+
+    // Walls go up before the spawn rules, so nothing they need is placed behind one
+    PlaceBarriers();
+
     // Every chunk's markers exist now. Place the mission's actors before the mission counts them.
     // Later areas wait for SpawnArea, when their mission starts.
     SpawnArea(0);
@@ -1464,6 +1489,7 @@ TArray<AActor*> AProcLevelGenerator::SpawnArea(int32 Area)
     UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: Spawning area %d."), Area + 1);
     const int32 First = SpawnedActors.Num();
     ApplySpawnRules(Area);
+    FillDoorRooms(Area);
 
     // Everything this area's rules just added
     for (int32 Index = First; Index < SpawnedActors.Num(); ++Index)
@@ -1584,8 +1610,8 @@ void AProcLevelGenerator::ApplySpawnRules(int32 Area)
     const FVector Origin = GetActorLocation();
     const float CellSize = Map.Catalog->CellSize;
 
-    // A marker one rule used is never used again
-    TSet<const AMissionMarker*> UsedMarkers;
+    // A marker one rule used is never used again, and none behind a barrier's wall is used at all
+    TSet<const AMissionMarker*> UsedMarkers = SealedMarkers;
 
     for (const FMissionSpawnRule& Rule : Rules)
     {
@@ -1641,6 +1667,41 @@ void AProcLevelGenerator::ApplySpawnRules(int32 Area)
         TMap<FIntPoint, int32> PerCell;
         int32 Placed = 0;
 
+        const auto SpawnOne = [&](const FVector& Location, float Yaw) -> AActor*
+        {
+            FActorSpawnParameters Params;
+            Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+            AActor* Spawned = GetWorld()->SpawnActor<AActor>(Rule.ActorClass, Location, FRotator(0.0f, Yaw, 0.0f), Params);
+
+            // AI placed by code doesn't get its controller unless asked
+            APawn* Pawn = Cast<APawn>(Spawned);
+            if (Pawn && Pawn->GetController() == nullptr)
+            {
+                Pawn->SpawnDefaultController();
+            }
+            if (Spawned)
+            {
+                SpawnedActors.Add(Spawned);
+            }
+            return Spawned;
+        };
+
+        // Door rooms go first, each on its own roll. The door in front is the guard, so none are added.
+        int32 InRooms = 0;
+        for (FDoorRoom& Room : DoorRooms)
+        {
+            if (Placed >= Wanted || Rule.DoorRoomChance <= 0.0f)
+            {
+                break;
+            }
+            if (!Room.bFilled && Room.Area == Area && Stream.FRand() < Rule.DoorRoomChance && SpawnOne(Room.Room + FVector(0.0f, 0.0f, Lift), Room.Yaw))
+            {
+                Room.bFilled = true;
+                ++Placed;
+                ++InRooms;
+            }
+        }
+
         for (const TPair<AMissionMarker*, FIntPoint>& Spot : Spots)
         {
             if (Placed >= Wanted)
@@ -1656,32 +1717,20 @@ void AProcLevelGenerator::ApplySpawnRules(int32 Area)
 
             const FVector Location = Spot.Key->GetActorLocation() + FVector(0.0f, 0.0f, Lift);
             const float Yaw = Rule.bRandomYaw ? Stream.FRandRange(0.0f, 360.0f) : Spot.Key->GetActorRotation().Yaw;
-
-            FActorSpawnParameters Params;
-            Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
-            AActor* Spawned = GetWorld()->SpawnActor<AActor>(Rule.ActorClass, Location, FRotator(0.0f, Yaw, 0.0f), Params);
+            AActor* Spawned = SpawnOne(Location, Yaw);
             if (Spawned == nullptr)
             {
                 continue;
             }
-
-            // AI placed by code doesn't get its controller unless asked
-            if (APawn* Pawn = Cast<APawn>(Spawned))
-            {
-                if (Pawn->GetController() == nullptr)
-                {
-                    Pawn->SpawnDefaultController();
-                }
-            }
-
-            SpawnedActors.Add(Spawned);
             UsedMarkers.Add(Spot.Key);
             ++InCell;
             ++Placed;
+
+            PlaceGuards(Rule, Spawned, Area, Stream);
         }
 
-        UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: Area %d spawn rule %s on %s placed %d (wanted %d, %d markers in range)."),
-            Area + 1, *Rule.ActorClass->GetName(), *Rule.MarkerTag.ToString(), Placed, Wanted, Spots.Num());
+        UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: Area %d spawn rule %s on %s placed %d (wanted %d, %d markers in range), %d behind doors."),
+            Area + 1, *Rule.ActorClass->GetName(), *Rule.MarkerTag.ToString(), Placed, Wanted, Spots.Num(), InRooms);
 
         if (Placed < Rule.CountMin)
         {
@@ -1689,6 +1738,468 @@ void AProcLevelGenerator::ApplySpawnRules(int32 Area)
                 *Rule.ActorClass->GetName(), Placed, Rule.CountMin, *Rule.MarkerTag.ToString());
         }
     }
+}
+
+void AProcLevelGenerator::PlaceBarriers()
+{
+    UWorld* World = GetWorld();
+
+    // Every marker, whatever its tag, since anything behind a wall is switched off
+    TArray<const AMissionMarker*> Markers;
+    for (TActorIterator<AMissionMarker> It(World); It; ++It)
+    {
+        Markers.Add(*It);
+    }
+
+    int32 Walled = 0;
+    int32 Total = 0;
+    for (TActorIterator<AChunkBarrier> It(World); It; ++It)
+    {
+        AChunkBarrier* Barrier = *It;
+        const int32 Area = GetAreaAt(Barrier->GetActorLocation());
+        if (!Areas.IsValidIndex(Area) || !Barrier->WallClass)
+        {
+            continue;
+        }
+        ++Total;
+
+        // Its own roll from the seed and where it stands, so the same seed walls off the same alleys
+        const FLevelGenSettings& Settings = Areas[Area].Settings;
+        FRandomStream Stream(HashCombine(GetTypeHash(UsedSeed), GetTypeHash(Barrier->GetActorLocation())));
+        if (Stream.FRand() >= Settings.BarrierChance)
+        {
+            continue;
+        }
+
+        FActorSpawnParameters Params;
+        Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+        AActor* Wall = World->SpawnActor<AActor>(Barrier->WallClass, Barrier->GetActorTransform(), Params);
+        if (Wall == nullptr)
+        {
+            continue;
+        }
+        SpawnedActors.Add(Wall);
+        ++Walled;
+
+        for (const AMissionMarker* Marker : Markers)
+        {
+            if (Barrier->Seals(Marker->GetActorLocation()))
+            {
+                SealedMarkers.Add(Marker);
+            }
+        }
+
+        // Weighted pick of what waits behind it
+        float TotalWeight = 0.0f;
+        for (const FBarrierReward& Reward : Settings.BarrierRewards)
+        {
+            TotalWeight += (Reward.ActorClass && Reward.Weight > 0.0f) ? Reward.Weight : 0.0f;
+        }
+        float Roll = Stream.FRandRange(0.0f, TotalWeight);
+        for (const FBarrierReward& Reward : Settings.BarrierRewards)
+        {
+            if (!Reward.ActorClass || Reward.Weight <= 0.0f)
+            {
+                continue;
+            }
+            Roll -= Reward.Weight;
+            if (Roll <= 0.0f)
+            {
+                if (AActor* Placed = World->SpawnActor<AActor>(Reward.ActorClass, Barrier->GetRewardTransform(), Params))
+                {
+                    SpawnedActors.Add(Placed);
+                }
+                break;
+            }
+        }
+    }
+
+    UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: %d of %d barriers walled off, %d markers sealed behind them."), Walled, Total, SealedMarkers.Num());
+}
+
+void AProcLevelGenerator::PlaceDoors(TArray<FDoorRoom>& Doorways)
+{
+    const UDamageSet* Set = Map.DamageSet;
+    UWorld* World = GetWorld();
+    if (Set == nullptr || !Set->DoorClass)
+    {
+        return;
+    }
+
+    // Its own stream, so the doors don't shift anything else the seed builds
+    FRandomStream Stream(UsedSeed - 2);
+    for (int32 Index = Doorways.Num() - 1; Index > 0; --Index)
+    {
+        Doorways.Swap(Index, Stream.RandRange(0, Index));
+    }
+    TArray<int32> Wanted;
+    for (const FGeneratedArea& Area : Areas)
+    {
+        Wanted.Add(Stream.RandRange(Area.Settings.DoorCount.Min, FMath::Max(Area.Settings.DoorCount.Min, Area.Settings.DoorCount.Max)));
+    }
+
+    for (FDoorRoom& Doorway : Doorways)
+    {
+        AActor* Piece = Doorway.Piece.Get();
+        Doorway.Area = Piece ? GetAreaAt(Piece->GetActorLocation()) : INDEX_NONE;
+        if (!Areas.IsValidIndex(Doorway.Area) || Wanted[Doorway.Area] <= 0)
+        {
+            continue;
+        }
+
+        const FTransform Frame = Piece->GetActorTransform();
+        const FLevelGenSettings& Settings = Areas[Doorway.Area].Settings;
+        if (DoorRooms.ContainsByPredicate([&](const FDoorRoom& Other) { return FVector::DistSquared2D(Other.Room, Doorway.Room) < FMath::Square(Settings.DoorSpacing); }))
+        {
+            continue;
+        }
+
+        // A door whose broken remains leave no way in would seal whoever waits inside
+        if (!LeavesWayIn(*Doorway.Look, Frame.GetScale3D()))
+        {
+            continue;
+        }
+
+        // The room has to be tall enough to stand in, and nothing that fell can lie across the way in
+        if (Doorway.Height < Set->DoorWayIn.Y * 2.0f + Set->DoorStepUp || !IsRoomClear(Doorway, *Piece))
+        {
+            continue;
+        }
+
+        // A breakable centres its look over the actor, so the door goes where the middle of the piece's mesh was, stretched the same way
+        const FBox Bounds = Doorway.Look->Intact ? Doorway.Look->Intact->GetBoundingBox() : FBox(FVector::ZeroVector, FVector::ZeroVector);
+        const FTransform At(Frame.GetRotation(), Frame.TransformPosition(FVector(Bounds.GetCenter().X, Bounds.GetCenter().Y, Bounds.Min.Z)));
+        ABreakable* Door = World->SpawnActorDeferred<ABreakable>(Set->DoorClass, At, nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+        if (Door == nullptr)
+        {
+            continue;
+        }
+        Door->UseLook(*Doorway.Look, Frame.GetScale3D());
+        Door->FinishSpawning(At);
+        Piece->SetActorHiddenInGame(true);
+        Piece->SetActorEnableCollision(false);
+        SpawnedActors.Add(Door);
+        CloseDoorRoom(Doorway);
+
+        // Whatever waits inside isn't left standing in a fire
+        for (TActorIterator<AHazardZone> It(World); It; ++It)
+        {
+            if (FVector::DistSquared2D(It->GetActorLocation(), Doorway.Room) < FMath::Square(Settings.DoorRoomClearRadius))
+            {
+                It->Destroy();
+            }
+        }
+        DoorRooms.Add(Doorway);
+        --Wanted[Doorway.Area];
+    }
+
+    UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: %d doors into gutted buildings, from %d ground floor fronts that could take one."), DoorRooms.Num(), Doorways.Num());
+}
+
+void AProcLevelGenerator::CloseDoorRoom(const FDoorRoom& Room) const
+{
+    // A wall on each side of the door and a ceiling over it, so the door is the only way in
+    const UDamageSet* Set = Map.DamageSet;
+    UStaticMesh* Mesh = Set ? Set->RoomWallMesh.Get() : nullptr;
+    if (Mesh == nullptr || Room.Depth <= 0.0f)
+    {
+        return;
+    }
+    const FRotator Rotation(0.0f, Room.Yaw, 0.0f);
+    const FVector Out = Rotation.Vector();
+    const FVector Along(-Out.Y, Out.X, 0.0f);
+    const FBox Bounds = Mesh->GetBoundingBox();
+    const FVector MeshSize = Bounds.GetSize().ComponentMax(FVector(1.0f));
+    const float Thick = Set->RoomWallThickness;
+    const float Overlap = Set->RoomWallOverlap;
+
+    // Each block starts this far out from the core, sits this far along the front and this high off the floor
+    const auto Block = [&](float FromCore, float FromMiddle, float FromFloor, const FVector& Size)
+    {
+        const FVector Scale = Size / MeshSize;
+        const FVector Middle = Room.Back + Out * (FromCore + Size.X * 0.5f) + Along * FromMiddle + FVector(0.0f, 0.0f, FromFloor + Size.Z * 0.5f);
+        SpawnWalkPiece(Mesh, Middle - Rotation.RotateVector(Bounds.GetCenter() * Scale), Rotation, Scale, Room.WallMaterial);
+    };
+    const float Long = Room.Depth + Overlap * 2.0f;
+    for (const float Side : {-1.0f, 1.0f})
+    {
+        Block(-Overlap, Side * (Room.HalfWidth - Thick * 0.5f), 0.0f, FVector(Long, Thick, Room.Height));
+    }
+    Block(-Overlap, 0.0f, Room.Height - Thick, FVector(Long, Room.HalfWidth * 2.0f, Thick));
+}
+
+bool AProcLevelGenerator::LeavesWayIn(const FBreakableLook& Look, const FVector& Scale)
+{
+    const FVector2D Size = Map.DamageSet ? Map.DamageSet->DoorWayIn : FVector2D::ZeroVector;
+    if (Size.X <= 0.0f || Size.Y <= 0.0f || Look.Broken == nullptr)
+    {
+        return true;
+    }
+
+    // The remains on their own, swept front to back across their width
+    UStaticMeshComponent* Probe = NewObject<UStaticMeshComponent>(this);
+    Probe->SetStaticMesh(Look.Broken);
+    Probe->SetWorldTransform(FTransform(Look.BrokenRotation, Look.BrokenOffset, Scale));
+    Probe->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+    Probe->RegisterComponent();
+    const FBox Box = Look.Broken->GetBoundingBox().TransformBy(Probe->GetComponentTransform());
+    const FCollisionShape Shape = FCollisionShape::MakeCapsule(Size.X, Size.Y);
+    const float Z = Box.Min.Z + Size.Y + 5.0f;
+    bool bOpen = false;
+    for (float Side = Box.Min.Y + Size.X; Side <= Box.Max.Y - Size.X && !bOpen; Side += 10.0f)
+    {
+        FHitResult Hit;
+        bOpen = !Probe->SweepComponent(Hit, FVector(Box.Max.X + Size.X, Side, Z), FVector(Box.Min.X - Size.X, Side, Z), FQuat::Identity, Shape, true);
+    }
+    Probe->DestroyComponent();
+    return bOpen;
+}
+
+bool AProcLevelGenerator::IsRoomClear(const FDoorRoom& Room, const AActor& Piece) const
+{
+    const UDamageSet* Set = Map.DamageSet;
+    const FVector2D Size = Set ? Set->DoorWayIn : FVector2D::ZeroVector;
+    if (Size.X <= 0.0f || Size.Y <= 0.0f)
+    {
+        return true;
+    }
+
+    // From the street just past the front to the middle of the room. The front itself becomes the door, so it doesn't count.
+    const FVector Out = (Room.Room - Room.Back).GetSafeNormal2D();
+    const FBox Front = Piece.GetComponentsBoundingBox();
+    const float Outside = FVector::DotProduct(Front.GetCenter() - Room.Back, Out) + FMath::Abs(Out.X) * Front.GetExtent().X + FMath::Abs(Out.Y) * Front.GetExtent().Y;
+    const FVector Lift(0.0f, 0.0f, Size.Y + Set->DoorStepUp);
+    FCollisionQueryParams Params(SCENE_QUERY_STAT(DoorRoom), true, &Piece);
+    return !GetWorld()->SweepTestByChannel(Room.Back + Out * (Outside + Size.X) + Lift, Room.Room + Lift, FQuat::Identity, ECC_Pawn, FCollisionShape::MakeCapsule(Size.X, Size.Y), Params);
+}
+
+void AProcLevelGenerator::FillDoorRooms(int32 Area)
+{
+    // Rooms nobody was placed in get something to find instead
+    const TArray<FBarrierReward>& Rewards = Areas[Area].Settings.DoorRewards;
+    FRandomStream Stream(HashCombine(GetTypeHash(UsedSeed), GetTypeHash(Area + 1)));
+    float TotalWeight = 0.0f;
+    for (const FBarrierReward& Reward : Rewards)
+    {
+        TotalWeight += (Reward.ActorClass && Reward.Weight > 0.0f) ? Reward.Weight : 0.0f;
+    }
+
+    for (FDoorRoom& Room : DoorRooms)
+    {
+        if (Room.bFilled || Room.Area != Area)
+        {
+            continue;
+        }
+        Room.bFilled = true;
+        float Roll = Stream.FRandRange(0.0f, TotalWeight);
+        for (const FBarrierReward& Reward : Rewards)
+        {
+            if (!Reward.ActorClass || Reward.Weight <= 0.0f)
+            {
+                continue;
+            }
+            Roll -= Reward.Weight;
+            if (Roll <= 0.0f)
+            {
+                FActorSpawnParameters Params;
+                Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+                if (AActor* Placed = GetWorld()->SpawnActor<AActor>(Reward.ActorClass, Room.Room + FVector(0.0f, 0.0f, Reward.HeightOffset), FRotator(0.0f, Room.Yaw, 0.0f), Params))
+                {
+                    SpawnedActors.Add(Placed);
+                }
+                break;
+            }
+        }
+    }
+}
+
+void AProcLevelGenerator::PlaceGuards(const FMissionSpawnRule& Rule, AActor* Target, int32 Area, FRandomStream& Stream)
+{
+    if (Rule.GuardSets.Num() == 0 || Target == nullptr)
+    {
+        return;
+    }
+
+    // Sets are picked by weight. One that finds no room for any of its guards gives way to the others.
+    TArray<int32> Untried;
+    for (int32 Index = 0; Index < Rule.GuardSets.Num(); ++Index)
+    {
+        if (Rule.GuardSets[Index].Weight > 0.0f)
+        {
+            Untried.Add(Index);
+        }
+    }
+
+    while (Untried.Num() > 0)
+    {
+        float Total = 0.0f;
+        for (int32 Index : Untried)
+        {
+            Total += Rule.GuardSets[Index].Weight;
+        }
+        float Pick = Stream.FRandRange(0.0f, Total);
+        int32 Chosen = Untried.Last();
+        for (int32 Index : Untried)
+        {
+            Pick -= Rule.GuardSets[Index].Weight;
+            if (Pick <= 0.0f)
+            {
+                Chosen = Index;
+                break;
+            }
+        }
+        Untried.Remove(Chosen);
+
+        const FGuardSet& Set = Rule.GuardSets[Chosen];
+        const int32 Placed = PlaceGuardSet(Rule, Set, Target, Area, Stream);
+        UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: %s got guard set %d, %d of its guards placed."), *Target->GetName(), Chosen, Placed);
+
+        // An empty set leaves them free on purpose
+        if (Placed > 0 || Set.Guards.Num() == 0)
+        {
+            return;
+        }
+    }
+}
+
+int32 AProcLevelGenerator::PlaceGuardSet(const FMissionSpawnRule& Rule, const FGuardSet& Set, AActor* Target, int32 Area, FRandomStream& Stream)
+{
+    int32 Placed = 0;
+    UWorld* World = GetWorld();
+    ASurvivor* Survivor = Cast<ASurvivor>(Target);
+    FCollisionQueryParams Params(SCENE_QUERY_STAT(PlaceGuards), false, Target);
+
+    // Guards face the way in, from the actor toward the area's start
+    const float CellSize = Map.Catalog->CellSize;
+    const FIntPoint Start = AreaStartCell(Area);
+    const FVector StartWorld = GetActorLocation() + FVector(Start.X * CellSize, Start.Y * CellSize, 0.0f);
+    FVector WayIn = (StartWorld - Target->GetActorLocation()).GetSafeNormal2D();
+    if (WayIn.IsNearlyZero())
+    {
+        WayIn = Target->GetActorForwardVector().GetSafeNormal2D();
+    }
+    const float Facing = WayIn.Rotation().Yaw;
+
+    // Walls are checked at waist height from the ground under the actor
+    FHitResult Hit;
+    const FVector Base = Target->GetActorLocation();
+    float Ground = Base.Z;
+    if (World->LineTraceSingleByChannel(Hit, Base, Base - FVector(0.0f, 0.0f, Rule.GuardGroundSearch), ECC_Visibility, Params))
+    {
+        Ground = Hit.ImpactPoint.Z;
+    }
+    const FVector Centre(Base.X, Base.Y, Ground + Rule.GuardWallCheckHeight);
+
+    for (const FSpawnGuard& Guard : Set.Guards)
+    {
+        if (!Guard.ActorClass)
+        {
+            continue;
+        }
+
+        const float Arc = FMath::Clamp(Guard.ArcDegrees, 0.0f, 360.0f);
+        const bool bRing = Arc >= 360.0f;
+        int32 Count;
+        if (Guard.Spacing > 0.0f)
+        {
+            const float Along = FMath::DegreesToRadians(Arc) * (Guard.Distance.Min + Guard.Distance.Max) * 0.5f;
+            Count = FMath::Max(1, FMath::CeilToInt(Along / Guard.Spacing));
+        }
+        else
+        {
+            Count = Stream.RandRange(Guard.CountMin, FMath::Max(Guard.CountMin, Guard.CountMax));
+        }
+
+        for (int32 Index = 0; Index < Count; ++Index)
+        {
+            // Even steps over the arc. A full ring doesn't double up where it closes.
+            float Offset = 0.0f;
+            if (bRing)
+            {
+                Offset = 360.0f * Index / Count;
+            }
+            else if (Count > 1)
+            {
+                Offset = -Arc * 0.5f + Arc * Index / (Count - 1);
+            }
+            const float BaseYaw = Facing + Offset + Stream.FRandRange(-Guard.AngleJitter, Guard.AngleJitter);
+            const float Reach = Stream.FRandRange(Guard.Distance.Min, Guard.Distance.Max);
+
+            // The spot itself first, then a step either way round the actor each time there is no room
+            float Yaw = BaseYaw;
+            FVector Where;
+            bool bFound = false;
+            for (int32 Try = 0; Try <= Guard.Retries && !bFound; ++Try)
+            {
+                const int32 Step = (Try + 1) / 2;
+                Yaw = BaseYaw + (Try % 2 == 1 ? Step : -Step) * Guard.RetryStep;
+                bFound = FindGuardSpot(Rule, Guard, Centre, Yaw, Reach, Params, Where);
+            }
+            if (!bFound)
+            {
+                continue;
+            }
+
+            FActorSpawnParameters SpawnParams;
+            SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+            const FRotator Rotation(0.0f, Guard.bFaceOutward ? Yaw : Yaw + 180.0f, 0.0f);
+            AActor* Spawned = World->SpawnActor<AActor>(Guard.ActorClass, Where, Rotation, SpawnParams);
+            if (Spawned == nullptr)
+            {
+                continue;
+            }
+
+            // Later guards look past this one when checking for walls
+            Params.AddIgnoredActor(Spawned);
+            SpawnedActors.Add(Spawned);
+            ++Placed;
+            if (Survivor)
+            {
+                Survivor->AddGuard(Spawned);
+            }
+        }
+    }
+    return Placed;
+}
+
+bool AProcLevelGenerator::FindGuardSpot(const FMissionSpawnRule& Rule, const FSpawnGuard& Guard, const FVector& Centre, float Yaw, float Reach, const FCollisionQueryParams& Params, FVector& OutSpot) const
+{
+    const UWorld* World = GetWorld();
+    const FVector Dir = FRotator(0.0f, Yaw, 0.0f).Vector();
+    FHitResult Hit;
+
+    // Pulled in short of any wall between the actor and the spot, or no room if that leaves too little
+    if (World->LineTraceSingleByChannel(Hit, Centre, Centre + Dir * Reach, ECC_Visibility, Params))
+    {
+        Reach = Hit.Distance - Guard.WallGap;
+        if (Reach < Guard.Distance.Min)
+        {
+            return false;
+        }
+    }
+    FVector Spot = Centre + Dir * Reach;
+
+    // Only in a gap with walls close on both sides, and moved to its middle so the guard fills it
+    if (Guard.GapWidthMax > 0.0f)
+    {
+        const FVector Side = FVector::CrossProduct(Dir, FVector::UpVector);
+        FHitResult Left, Right;
+        if (!World->LineTraceSingleByChannel(Left, Spot, Spot + Side * Guard.GapWidthMax, ECC_Visibility, Params)
+            || !World->LineTraceSingleByChannel(Right, Spot, Spot - Side * Guard.GapWidthMax, ECC_Visibility, Params)
+            || Left.Distance + Right.Distance > Guard.GapWidthMax)
+        {
+            return false;
+        }
+        Spot += Side * (Left.Distance - Right.Distance) * 0.5f;
+    }
+
+    // Stood on the ground at that spot
+    if (!World->LineTraceSingleByChannel(Hit, Spot + FVector(0.0f, 0.0f, Rule.GuardGroundDrop.Max), Spot + FVector(0.0f, 0.0f, Rule.GuardGroundDrop.Min), ECC_Visibility, Params))
+    {
+        return false;
+    }
+    OutSpot = Hit.ImpactPoint;
+    return true;
 }
 
 void AProcLevelGenerator::PlaceGates()
@@ -2260,6 +2771,925 @@ AActor* AProcLevelGenerator::SpawnWalkPiece(UStaticMesh* Mesh, const FVector& Lo
     }
     Piece->SetActorScale3D(Scale);
     return Piece;
+}
+
+void AProcLevelGenerator::PlaceDisaster(FRandomStream& Stream)
+{
+    Disaster = Map.Disasters.Num() > 0 ? Map.Disasters[Stream.RandRange(0, Map.Disasters.Num() - 1)] : nullptr;
+    DisasterMarks.Reset();
+    if (Disaster == nullptr || CellLevels.Num() == 0)
+    {
+        return;
+    }
+
+    // Marks start on the streets, never out in the filler or border. Sorted so the same seed lands in the same place whatever order the chunks came in.
+    TArray<FIntPoint> Keys;
+    for (const TPair<FIntPoint, FCell>& Pair : Cells)
+    {
+        if (Pair.Value.Role != EChunkRole::Filler && Pair.Value.Role != EChunkRole::Border && Pair.Value.Role != EChunkRole::BorderCorner)
+        {
+            Keys.Add(Pair.Key);
+        }
+    }
+    if (Keys.Num() == 0)
+    {
+        return;
+    }
+    Keys.Sort([](const FIntPoint& A, const FIntPoint& B) { return A.X != B.X ? A.X < B.X : A.Y < B.Y; });
+    const float CellSize = Map.Catalog->CellSize;
+    const FVector2D Origin(GetActorLocation());
+    auto RandomPoint = [&Stream, &Keys, &Origin, CellSize]()
+    {
+        const FIntPoint& Key = Keys[Stream.RandRange(0, Keys.Num() - 1)];
+        return Origin + FVector2D(Key.X + Stream.FRandRange(-0.5f, 0.5f), Key.Y + Stream.FRandRange(-0.5f, 0.5f)) * CellSize;
+    };
+
+    for (const FDisasterImpact& Impact : Disaster->Impacts)
+    {
+        for (int32 Count = Stream.RandRange(Impact.MinCount, FMath::Max(Impact.MinCount, Impact.MaxCount)); Count > 0; --Count)
+        {
+            FDisasterMark& Mark = DisasterMarks.AddDefaulted_GetRef();
+            Mark.Points.Add(RandomPoint());
+            Mark.Core = Impact.CoreRadius;
+            Mark.Reach = Impact.Reach;
+        }
+    }
+
+    // Each path heads off toward another spot in the city, turning a little at every stretch
+    for (const FDisasterPath& Path : Disaster->Paths)
+    {
+        for (int32 Count = Stream.RandRange(Path.MinCount, FMath::Max(Path.MinCount, Path.MaxCount)); Count > 0; --Count)
+        {
+            FDisasterMark& Mark = DisasterMarks.AddDefaulted_GetRef();
+            FVector2D At = RandomPoint();
+            const FVector2D Toward = RandomPoint() - At;
+            float Heading = Toward.IsNearlyZero() ? Stream.FRandRange(-PI, PI) : FMath::Atan2(Toward.Y, Toward.X);
+            Mark.Points.Add(At);
+            for (float Left = Stream.FRandRange(Path.MinLength, FMath::Max(Path.MinLength, Path.MaxLength)); Left > 0.0f; Left -= Path.StepLength)
+            {
+                At += FVector2D(FMath::Cos(Heading), FMath::Sin(Heading)) * FMath::Min(Left, Path.StepLength);
+                Mark.Points.Add(At);
+                Heading += FMath::DegreesToRadians(Stream.FRandRange(-Path.MaxTurn, Path.MaxTurn));
+            }
+            Mark.Core = Path.CoreWidth;
+            Mark.Reach = Path.Reach;
+        }
+    }
+    DamageNoiseOffset = FVector2D(Stream.FRandRange(0.0f, 1000.0f), Stream.FRandRange(0.0f, 1000.0f));
+}
+
+int32 AProcLevelGenerator::DamageLevelAt(const FVector& Location) const
+{
+    const UDamageSet* Set = Map.DamageSet;
+    if (Set == nullptr || DisasterMarks.Num() == 0 || Set->Levels.Num() < 2)
+    {
+        return 0;
+    }
+
+    // Full strength inside a mark's core, fading to nothing across its reach
+    const FVector2D At(Location);
+    float Strength = 0.0f;
+    for (const FDisasterMark& Mark : DisasterMarks)
+    {
+        float Distance = FVector2D::Distance(At, Mark.Points[0]);
+        for (int32 Point = 1; Point < Mark.Points.Num(); ++Point)
+        {
+            const FVector Closest = FMath::ClosestPointOnSegment(FVector(At, 0.0f), FVector(Mark.Points[Point - 1], 0.0f), FVector(Mark.Points[Point], 0.0f));
+            Distance = FMath::Min(Distance, FVector2D::Distance(At, FVector2D(Closest)));
+        }
+        Strength = FMath::Max(Strength, 1.0f - FMath::Clamp((Distance - Mark.Core) / Mark.Reach, 0.0f, 1.0f));
+    }
+    if (Strength <= 0.0f)
+    {
+        return 0;
+    }
+
+    // Noise pushes the edges between levels in and out so they don't read as rings
+    const int32 Worst = Set->Levels.Num() - 1;
+    const float Noise = FMath::PerlinNoise2D(At / Set->EdgeNoiseSize + DamageNoiseOffset) * Set->EdgeNoise;
+    return FMath::Clamp(FMath::RoundToInt(Strength * Worst + Noise), Strength >= 1.0f ? Worst : 0, Worst);
+}
+
+const FDamageLevel* AProcLevelGenerator::DamageAt(const FVector& Location) const
+{
+    if (Map.DamageSet == nullptr || DisasterMarks.Num() == 0 || Map.DamageSet->Levels.Num() == 0)
+    {
+        return nullptr;
+    }
+    return &Map.DamageSet->Levels[DamageLevelAt(Location)];
+}
+
+void AProcLevelGenerator::ApplyDamage()
+{
+    // Its own stream, so picking the disaster doesn't shift anything else the seed builds
+    FRandomStream Stream(UsedSeed - 1);
+    PlaceDisaster(Stream);
+    const UDamageSet* Set = Map.DamageSet;
+    if (Disaster == nullptr || Set == nullptr || Set->Levels.Num() < 2)
+    {
+        return;
+    }
+
+    TMap<const UStaticMesh*, const FDamagedMesh*> Meshes;
+    for (const FDamagedMesh& Entry : Set->Meshes)
+    {
+        if (Entry.Clean)
+        {
+            Meshes.Add(Entry.Clean, &Entry);
+        }
+    }
+    TMap<const UMaterialInterface*, const FDamagedMaterial*> Materials;
+    for (const FDamagedMaterial& Entry : Set->Materials)
+    {
+        if (Entry.Clean)
+        {
+            Materials.Add(Entry.Clean, &Entry);
+        }
+    }
+
+    const float Ground = GetActorLocation().Z;
+    TArray<FDoorRoom> Doorways;
+    TArray<int32> Swapped;
+    Swapped.SetNumZeroed(Set->Levels.Num());
+    int32 Lowered = 0;
+    for (const TPair<FIntPoint, TWeakObjectPtr<ULevelStreamingDynamic>>& Pair : CellLevels)
+    {
+        const ULevel* Level = Pair.Value.IsValid() ? Pair.Value->GetLoadedLevel() : nullptr;
+        if (Level == nullptr)
+        {
+            continue;
+        }
+        TArray<AStaticMeshActor*> Pieces;
+        for (AActor* Actor : Level->Actors)
+        {
+            AStaticMeshActor* Piece = Cast<AStaticMeshActor>(Actor);
+            if (Piece && !Piece->IsHidden() && Piece->GetStaticMeshComponent()->GetStaticMesh())
+            {
+                Pieces.Add(Piece);
+            }
+        }
+
+        // Fronts go first, so the cores know what is left standing in front of them
+        FRandomStream CellStream(HashCombine(GetTypeHash(Pair.Key), GetTypeHash(UsedSeed)));
+        TArray<FStandingPiece> Standing;
+        TArray<TPair<AStaticMeshActor*, int32>> Cores;
+        for (AStaticMeshActor* Piece : Pieces)
+        {
+            UStaticMeshComponent* Component = Piece->GetStaticMeshComponent();
+            const FBox Box = Piece->GetComponentsBoundingBox();
+            const int32 Index = DamageLevelAt(Box.GetCenter());
+            if (Index == 0)
+            {
+                continue;
+            }
+            const FDamageLevel& Damage = Set->Levels[Index];
+            const FTransform Frame = Component->GetComponentTransform();
+
+            // Front pieces swap for their damaged version, and upper floors come down at the worst levels
+            if (const FDamagedMesh* const* Found = Meshes.Find(Component->GetStaticMesh()))
+            {
+                UStaticMesh* Mesh = (*Found)->Damaged.IsValidIndex(Index - 1) ? (*Found)->Damaged[Index - 1].Get() : nullptr;
+                const FBox Left = Mesh ? Mesh->GetBoundingBox().TransformBy(Frame) : FBox(ForceInit);
+                const bool bFallen = Damage.StandingHeight > 0.0f && Left.GetCenter().Z - Ground > Damage.StandingHeight;
+                if (Mesh && !bFallen)
+                {
+                    if (AActor* Spawned = SpawnWalkPiece(Mesh, Frame.GetLocation(), Frame.Rotator(), Frame.GetScale3D(), nullptr))
+                    {
+                        const TArray<FBreakableLook>& Doors = (*Found)->Doors;
+                        const FBreakableLook* Door = Doors.IsValidIndex(Index - 1) && Doors[Index - 1].Broken ? &Doors[Index - 1] : nullptr;
+                        Standing.Add({Spawned, Left, Frame.GetUnitAxis(EAxis::X), Door});
+                    }
+                }
+                Piece->SetActorHiddenInGame(true);
+                Piece->SetActorEnableCollision(false);
+                ++Swapped[Index];
+                continue;
+            }
+
+            // Cores and roofs burn, and only pieces with a material in the set count as one
+            bool bCore = false;
+            for (int32 Slot = 0; Slot < Component->GetNumMaterials(); ++Slot)
+            {
+                const FDamagedMaterial* const* Burnt = Materials.Find(Component->GetMaterial(Slot));
+                if (Burnt == nullptr)
+                {
+                    continue;
+                }
+                bCore = true;
+                if ((*Burnt)->Damaged.IsValidIndex(Index - 1) && (*Burnt)->Damaged[Index - 1])
+                {
+                    Component->SetMaterial(Slot, (*Burnt)->Damaged[Index - 1]);
+                }
+            }
+            if (bCore)
+            {
+                Cores.Emplace(Piece, Index);
+            }
+        }
+
+        DropUnsupported(Standing);
+        for (const TPair<AStaticMeshActor*, int32>& Core : Cores)
+        {
+            if (WreckCore(*Core.Key, Core.Value, Standing, CellStream, Doorways))
+            {
+                ++Lowered;
+            }
+        }
+    }
+
+    PlaceDoors(Doorways);
+
+    UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: %s left %d marks, lowered %d cores and roofs."), *Disaster->GetName(), DisasterMarks.Num(), Lowered);
+    for (int32 Index = 1; Index < Swapped.Num(); ++Index)
+    {
+        UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: %d front pieces at %s."), Swapped[Index], *Set->Levels[Index].Name.ToString());
+    }
+}
+
+void AProcLevelGenerator::DropUnsupported(TArray<FStandingPiece>& Standing) const
+{
+    // A front piece with nothing left under it comes down too, lowest first so whole stacks go together
+    const UDamageSet* Set = Map.DamageSet;
+    const float Ground = GetActorLocation().Z;
+    Standing.Sort([](const FStandingPiece& A, const FStandingPiece& B) { return A.Box.Min.Z < B.Box.Min.Z; });
+    TArray<FStandingPiece> Kept;
+    for (const FStandingPiece& Piece : Standing)
+    {
+        const FVector Side = FVector::CrossProduct(FVector::UpVector, Piece.Facing).GetSafeNormal();
+        const auto Span = [&Side](const FBox& Box)
+        {
+            const float Mid = FVector::DotProduct(Box.GetCenter(), Side);
+            const float Half = FMath::Abs(Side.X) * Box.GetExtent().X + FMath::Abs(Side.Y) * Box.GetExtent().Y;
+            return FVector2D(Mid - Half, Mid + Half);
+        };
+        const FVector2D Mine = Span(Piece.Box);
+        bool bHeld = Piece.Box.Min.Z - Ground < Set->GroundTolerance;
+        for (int32 Below = 0; !bHeld && Below < Kept.Num(); ++Below)
+        {
+            const FStandingPiece& Other = Kept[Below];
+            const bool bSameFace = FMath::Abs(FVector::DotProduct(Other.Facing, Piece.Facing)) > 0.9f
+                && FMath::Abs(FVector::DotProduct(Other.Box.GetCenter() - Piece.Box.GetCenter(), Piece.Facing)) < Set->FrontReach;
+            const FVector2D Theirs = Span(Other.Box);
+            bHeld = bSameFace
+                && Other.Box.Min.Z < Piece.Box.Min.Z
+                && Other.Box.Max.Z >= Piece.Box.Min.Z - Set->SupportGap
+                && FMath::Min(Mine.Y, Theirs.Y) - FMath::Max(Mine.X, Theirs.X) > Set->SupportOverlap;
+        }
+        if (bHeld)
+        {
+            Kept.Add(Piece);
+        }
+        else if (AActor* Actor = Piece.Actor.Get())
+        {
+            Actor->SetActorHiddenInGame(true);
+            Actor->SetActorEnableCollision(false);
+        }
+    }
+    Standing = MoveTemp(Kept);
+}
+
+bool AProcLevelGenerator::WreckCore(AStaticMeshActor& Core, int32 Index, const TArray<FStandingPiece>& Standing, FRandomStream& Stream, TArray<FDoorRoom>& Doorways) const
+{
+    const UDamageSet* Set = Map.DamageSet;
+    const FDamageLevel& Damage = Set->Levels[Index];
+    const float Ground = GetActorLocation().Z;
+    UStaticMeshComponent* Component = Core.GetStaticMeshComponent();
+    const FBox Box = Core.GetComponentsBoundingBox();
+    const FTransform Frame = Component->GetComponentTransform();
+    const bool bRoof = Box.GetSize().Z < Set->MinStoreyHeight;
+
+    // The fronts hung on each side of this core: how high they still stand, and where each storey starts
+    struct FCoreSide
+    {
+        FVector Out;
+        bool bFronts = false;
+        float Top = 0.0f;
+        TArray<float> Storeys;
+        TArray<const FStandingPiece*> Pieces;
+    };
+    FCoreSide Sides[4] = {{FVector::ForwardVector}, {FVector::BackwardVector}, {FVector::RightVector}, {FVector::LeftVector}};
+    const FBox Reach = Box.ExpandBy(FVector(Set->FrontReach, Set->FrontReach, 0.0f));
+    float FrontsTop = Ground;
+    for (const FStandingPiece& Piece : Standing)
+    {
+        if (!Reach.IsInsideXY(Piece.Box.GetCenter()) || Box.IsInsideXY(Piece.Box.GetCenter()))
+        {
+            continue;
+        }
+        const FVector Offset = (Piece.Box.GetCenter() - Box.GetCenter()) / Box.GetExtent();
+        FCoreSide& Side = Sides[FMath::Abs(Offset.X) >= FMath::Abs(Offset.Y) ? (Offset.X > 0.0f ? 0 : 1) : (Offset.Y > 0.0f ? 2 : 3)];
+        if (!Side.bFronts)
+        {
+            Side.bFronts = true;
+            Side.Storeys.Add(Ground);
+        }
+        Side.Pieces.Add(&Piece);
+        Side.Top = FMath::Max(Side.Top, Piece.Box.Max.Z);
+        FrontsTop = FMath::Max(FrontsTop, Piece.Box.Max.Z);
+        const float Base = Piece.Box.Min.Z;
+        if (Piece.Box.GetSize().Z >= Set->MinStoreyHeight && !Side.Storeys.ContainsByPredicate([&](float Z) { return FMath::Abs(Z - Base) < Set->MinStoreyHeight * 0.5f; }))
+        {
+            Side.Storeys.Add(Base);
+        }
+    }
+    const bool bToFronts = Damage.bCoreToFronts && FrontsTop > Ground;
+    float Cut = Damage.CoreHeight > 0.0f ? Ground + Damage.CoreHeight : Box.Max.Z;
+    if (bToFronts)
+    {
+        Cut = FMath::Min(Cut, FrontsTop + Set->CoreAboveFronts);
+    }
+
+    // A roof over a core that came down falls in with it
+    if (bRoof && bToFronts)
+    {
+        Core.SetActorHiddenInGame(true);
+        Core.SetActorEnableCollision(false);
+        return true;
+    }
+    const float Inset = bRoof ? 0.0f : FMath::Min(Damage.CoreInset, FMath::Min(Box.GetExtent().X, Box.GetExtent().Y) * 0.8f);
+    if (Box.Max.Z <= Cut && (Inset <= 0.0f || FrontsTop <= Ground))
+    {
+        return false;
+    }
+
+    // Pieces above the cut drop onto it and pieces through it are cut down to it
+    FVector Location = Frame.GetLocation();
+    FVector Scale = Frame.GetScale3D();
+    if (Box.Min.Z >= Cut)
+    {
+        Location.Z -= Box.Min.Z - Cut;
+    }
+    else if (Box.Max.Z > Cut)
+    {
+        const float Keep = (Cut - Box.Min.Z) / FMath::Max(Box.Max.Z - Box.Min.Z, 1.0f);
+        Scale.Z *= Keep;
+        Location.Z = Box.Min.Z - (Box.Min.Z - Location.Z) * Keep;
+    }
+
+    // A gutted core pulls back from the sides that have fronts
+    FBox Target = Box;
+    if (Inset > 0.0f)
+    {
+        Target.Max.X -= Sides[0].bFronts ? Inset : 0.0f;
+        Target.Min.X += Sides[1].bFronts ? Inset : 0.0f;
+        Target.Max.Y -= Sides[2].bFronts ? Inset : 0.0f;
+        Target.Min.Y += Sides[3].bFronts ? Inset : 0.0f;
+        const bool bTurned = FMath::Abs(Frame.GetUnitAxis(EAxis::X).Y) > 0.5f;
+        const float KeepX = Target.GetSize().X / FMath::Max(Box.GetSize().X, 1.0f);
+        const float KeepY = Target.GetSize().Y / FMath::Max(Box.GetSize().Y, 1.0f);
+        Scale.X *= bTurned ? KeepY : KeepX;
+        Scale.Y *= bTurned ? KeepX : KeepY;
+    }
+    AActor* Left = SpawnWalkPiece(Component->GetStaticMesh(), Location, Frame.Rotator(), Scale, nullptr);
+    if (Left == nullptr)
+    {
+        return false;
+    }
+    UStaticMeshComponent* LeftComponent = CastChecked<AStaticMeshActor>(Left)->GetStaticMeshComponent();
+    for (int32 Slot = 0; Slot < Component->GetNumMaterials(); ++Slot)
+    {
+        LeftComponent->SetMaterial(Slot, Component->GetMaterial(Slot));
+    }
+    Core.SetActorHiddenInGame(true);
+    Core.SetActorEnableCollision(false);
+    FBox Kept = Left->GetComponentsBoundingBox();
+    Left->AddActorWorldOffset(FVector(Target.GetCenter().X - Kept.GetCenter().X, Target.GetCenter().Y - Kept.GetCenter().Y, 0.0f));
+    Kept = Left->GetComponentsBoundingBox();
+    if (Inset <= 0.0f && !bToFronts)
+    {
+        return true;
+    }
+
+    // Burnt floors through the gutted storeys, the floor above fallen onto the fronts, and rubble round the foot
+    const auto Pick = [&Stream](const TArray<TObjectPtr<UStaticMesh>>& From) -> UStaticMesh*
+    {
+        return From.Num() ? From[Stream.RandRange(0, From.Num() - 1)].Get() : nullptr;
+    };
+    const auto LayFloors = [&](const TArray<TObjectPtr<UStaticMesh>>& From, const FVector& Edge, const FVector& Along, float Length, float Z, float Yaw, float Drop)
+    {
+        if (From.Num() == 0 || From[0] == nullptr)
+        {
+            return;
+        }
+        const int32 Count = FMath::Max(1, FMath::CeilToInt(Length / FMath::Max(From[0]->GetBoundingBox().GetSize().Y, 1.0f)));
+        for (int32 Slab = 0; Slab < Count; ++Slab)
+        {
+            UStaticMesh* Mesh = Pick(From);
+            if (Mesh == nullptr)
+            {
+                continue;
+            }
+            const FBox Bounds = Mesh->GetBoundingBox();
+            const FVector At = Edge + Along * ((Slab + 0.5f) * Length / Count - Length * 0.5f);
+            const FRotator Rotation = Drop > 0.0f
+                ? FRotator(-(Drop + Stream.FRandRange(-4.0f, 6.0f)), Yaw + Stream.FRandRange(-5.0f, 5.0f), Stream.FRandRange(-6.0f, 6.0f))
+                : FRotator(0.0f, Yaw, 0.0f);
+            const FVector Size(Inset / FMath::Max(Bounds.Max.X, 1.0f), (Length / Count) / FMath::Max(Bounds.GetSize().Y, 1.0f), 1.0f);
+            SpawnWalkPiece(Mesh, FVector(At.X, At.Y, Z), Rotation, Size, nullptr);
+        }
+    };
+    const FVector Centre = Kept.GetCenter();
+    for (const FCoreSide& Side : Sides)
+    {
+        if (!Side.bFronts)
+        {
+            continue;
+        }
+        const FVector& Out = Side.Out;
+        const FVector Along(-Out.Y, Out.X, 0.0f);
+        const float Length = 2.0f * (FMath::Abs(Along.X) * Box.GetExtent().X + FMath::Abs(Along.Y) * Box.GetExtent().Y);
+        const FVector Edge = Centre + Out * (FMath::Abs(Out.X) * Kept.GetExtent().X + FMath::Abs(Out.Y) * Kept.GetExtent().Y)
+            + Along * FVector::DotProduct(Box.GetCenter() - Centre, Along);
+        const float Yaw = Out.Rotation().Yaw;
+        if (Inset > 0.0f)
+        {
+            for (const float Z : Side.Storeys)
+            {
+                if (Z < FMath::Min(Kept.Max.Z, Side.Top) - Set->CoreAboveFronts)
+                {
+                    LayFloors(Set->FloorMeshes, Edge, Along, Length, Z + 2.0f, Yaw, 0.0f);
+                }
+            }
+            if (bToFronts)
+            {
+                const float Drop = FMath::Max(FMath::RadiansToDegrees(FMath::Atan2(Kept.Max.Z - (Side.Top - Set->CoreAboveFronts), FMath::Max(Inset, 1.0f))), 0.0f);
+                LayFloors(Set->FallenFloorMeshes, Edge, Along, Length, Kept.Max.Z + 6.0f, Yaw, Drop);
+            }
+
+            // Fires spread along the gutted room, each in its own stretch so they don't pile on one spot
+            float FireWeight = 0.0f;
+            for (const FDamageFire& Fire : Damage.Fires)
+            {
+                FireWeight += (Fire.ActorClass && Fire.Weight > 0.0f) ? Fire.Weight : 0.0f;
+            }
+            const float Wanted = Damage.FiresPerTenMetres * Length / 1000.0f;
+            const int32 FireCount = FireWeight > 0.0f ? FMath::FloorToInt(Wanted) + (Stream.FRand() < FMath::Frac(Wanted) ? 1 : 0) : 0;
+            for (int32 FireIndex = 0; FireIndex < FireCount; ++FireIndex)
+            {
+                float Roll = Stream.FRandRange(0.0f, FireWeight);
+                TSubclassOf<AActor> FireClass;
+                for (const FDamageFire& Fire : Damage.Fires)
+                {
+                    if (!Fire.ActorClass || Fire.Weight <= 0.0f)
+                    {
+                        continue;
+                    }
+                    FireClass = Fire.ActorClass;
+                    Roll -= Fire.Weight;
+                    if (Roll <= 0.0f)
+                    {
+                        break;
+                    }
+                }
+                const float Spread = ((FireIndex + Stream.FRandRange(0.2f, 0.8f)) / FireCount - 0.5f) * Length;
+                const FVector At = Edge + Out * Inset * 0.5f + Along * Spread;
+                FActorSpawnParameters Params;
+                Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+                GetWorld()->SpawnActor<AActor>(FireClass, FVector(At.X, At.Y, Ground), FRotator(0.0f, Stream.FRandRange(0.0f, 360.0f), 0.0f), Params);
+            }
+
+            // Ground floor pieces on this side with a door look can open onto the gutted room.
+            // The room is only as wide as the piece, so the core has to be behind all of it.
+            const float CoreMid = FVector::DotProduct(Centre, Along);
+            const float CoreHalf = FMath::Abs(Along.X) * Kept.GetExtent().X + FMath::Abs(Along.Y) * Kept.GetExtent().Y;
+            for (const FStandingPiece* Piece : Side.Pieces)
+            {
+                if (!Piece->Door || !Piece->Actor.IsValid() || Piece->Box.Min.Z - Ground >= Set->GroundTolerance)
+                {
+                    continue;
+                }
+                const FVector PieceCentre = Piece->Box.GetCenter();
+                const FVector PieceExtent = Piece->Box.GetExtent();
+                const float Mid = FVector::DotProduct(PieceCentre, Along);
+                const float Half = FMath::Abs(Along.X) * PieceExtent.X + FMath::Abs(Along.Y) * PieceExtent.Y;
+                if (Mid - Half < CoreMid - CoreHalf || Mid + Half > CoreMid + CoreHalf)
+                {
+                    continue;
+                }
+                const FVector Back = Edge + Along * (Mid - FVector::DotProduct(Edge, Along));
+                const float Depth = FVector::DotProduct(PieceCentre - Back, Out) - (FMath::Abs(Out.X) * PieceExtent.X + FMath::Abs(Out.Y) * PieceExtent.Y);
+                if (Depth <= 0.0f)
+                {
+                    continue;
+                }
+                const FVector Room = Back + Out * Depth * 0.5f;
+                FDoorRoom Doorway;
+                Doorway.Piece = Piece->Actor;
+                Doorway.Look = Piece->Door;
+                Doorway.Room = FVector(Room.X, Room.Y, Ground);
+                Doorway.Yaw = Yaw;
+                Doorway.Back = FVector(Back.X, Back.Y, Ground);
+                Doorway.Depth = Depth;
+                Doorway.HalfWidth = Half;
+                Doorway.Height = Piece->Box.Max.Z - Ground;
+                Doorway.WallMaterial = Component->GetMaterial(0);
+                Doorways.Add(Doorway);
+            }
+        }
+        for (int32 Pile = 0; Pile < Damage.RubblePerSide; ++Pile)
+        {
+            if (UStaticMesh* Mesh = Pick(Set->RubbleMeshes))
+            {
+                const FVector At = Edge + Out * (Inset + Set->RubbleOffset) + Along * Stream.FRandRange(-0.4f, 0.4f) * Length;
+                const float Size = Stream.FRandRange(0.8f, 1.2f);
+                SpawnWalkPiece(Mesh, FVector(At.X, At.Y, Ground), FRotator(0.0f, Yaw + Stream.FRandRange(-15.0f, 15.0f), 0.0f), FVector(Size, Size, Size * Stream.FRandRange(0.8f, 1.2f)), nullptr);
+            }
+        }
+    }
+
+    // What came down from above lies across the top of the core
+    if (bToFronts)
+    {
+        for (int32 Pile = 0; Pile < Damage.RubblePerSide; ++Pile)
+        {
+            UStaticMesh* Mesh = Pick(Set->RubbleMeshes);
+            UStaticMesh* Slab = Pick(Set->FallenFloorMeshes);
+            const FVector At = Centre + FVector(Stream.FRandRange(-0.7f, 0.7f) * Kept.GetExtent().X, Stream.FRandRange(-0.7f, 0.7f) * Kept.GetExtent().Y, 0.0f);
+            if (Mesh)
+            {
+                const float Size = Stream.FRandRange(1.0f, 1.6f);
+                SpawnWalkPiece(Mesh, FVector(At.X, At.Y, Kept.Max.Z), FRotator(0.0f, Stream.FRandRange(0.0f, 360.0f), 0.0f), FVector(Size), nullptr);
+            }
+            if (Slab && Pile % 2 == 0)
+            {
+                SpawnWalkPiece(Slab, FVector(At.X, At.Y, Kept.Max.Z + 20.0f), FRotator(Stream.FRandRange(-10.0f, 10.0f), Stream.FRandRange(0.0f, 360.0f), Stream.FRandRange(-10.0f, 10.0f)), FVector(1.0f, 0.7f, 1.0f), nullptr);
+            }
+        }
+    }
+
+    // Heaps of what the building was, spread through its inside, each used once before any comes round again
+    const int32 Piles = FMath::RoundToInt(Damage.PileDensity * Box.GetSize().X * Box.GetSize().Y / 1000000.0f);
+    if (Piles > 0 && Set->PileMeshes.Num() > 0)
+    {
+        const int32 Columns = FMath::Max(1, FMath::RoundToInt(FMath::Sqrt(Piles * Box.GetSize().X / FMath::Max(Box.GetSize().Y, 1.0f))));
+        const int32 Rows = FMath::Max(1, FMath::DivideAndRoundUp(Piles, Columns));
+        TArray<TObjectPtr<UStaticMesh>> Bag;
+        for (int32 Pile = 0; Pile < Piles; ++Pile)
+        {
+            if (Bag.Num() == 0)
+            {
+                Bag = Set->PileMeshes;
+                for (int32 Swap = Bag.Num() - 1; Swap > 0; --Swap)
+                {
+                    Bag.Swap(Swap, Stream.RandRange(0, Swap));
+                }
+            }
+            UStaticMesh* Mesh = Bag.Pop().Get();
+            if (Mesh == nullptr)
+            {
+                continue;
+            }
+            const FVector2D Cell((Pile % Columns + Stream.FRandRange(0.2f, 0.8f)) / Columns, (Pile / Columns + Stream.FRandRange(0.2f, 0.8f)) / Rows);
+            const FVector At(Box.Min.X + Cell.X * Box.GetSize().X, Box.Min.Y + Cell.Y * Box.GetSize().Y, 0.0f);
+            const float Floor = Kept.IsInsideXY(At) ? Kept.Max.Z : Ground;
+            const float Size = Stream.FRandRange(Set->PileScale.Min, Set->PileScale.Max);
+            SpawnWalkPiece(Mesh, FVector(At.X, At.Y, Floor - Set->PileSink), FRotator(0.0f, Stream.FRandRange(0.0f, 360.0f), 0.0f),
+                FVector(Size * Stream.FRandRange(0.85f, 1.15f), Size, Size * Stream.FRandRange(0.8f, 1.2f)), nullptr);
+        }
+    }
+    return true;
+}
+
+void AProcLevelGenerator::ScatterChunks()
+{
+    const float CellSize = Map.Catalog->CellSize;
+    TMap<const UThemeScatter*, TArray<FVector>> KeepClear;
+    TMap<FName, int32> Counts;
+
+    for (const TPair<FIntPoint, TWeakObjectPtr<ULevelStreamingDynamic>>& Pair : CellLevels)
+    {
+        const ULevel* Level = Pair.Value.IsValid() ? Pair.Value->GetLoadedLevel() : nullptr;
+        if (Level == nullptr)
+        {
+            continue;
+        }
+
+        // A chunk's kit is on its sidewalk ends and edge fronts. Chunks with neither have no street to scatter on.
+        const UChunkThemeKit* Kit = nullptr;
+        for (const AActor* Actor : Level->Actors)
+        {
+            if (const AChunkWalkEnd* End = Cast<AChunkWalkEnd>(Actor))
+            {
+                Kit = End->Kit;
+            }
+            else if (const AChunkEdgeFront* Front = Cast<AChunkEdgeFront>(Actor))
+            {
+                Kit = Front->Kit;
+            }
+            if (Kit)
+            {
+                break;
+            }
+        }
+        if (Kit == nullptr || Kit->Scatter == nullptr)
+        {
+            continue;
+        }
+        const UThemeScatter& Scatter = *Kit->Scatter;
+
+        // Spots the mission needs clear, gathered once for each scatter set
+        TArray<FVector>* Clear = KeepClear.Find(&Scatter);
+        if (Clear == nullptr)
+        {
+            Clear = &KeepClear.Add(&Scatter);
+            for (const TSubclassOf<AActor>& Class : Scatter.KeepClearOf)
+            {
+                if (Class)
+                {
+                    for (TActorIterator<AActor> It(GetWorld(), Class); It; ++It)
+                    {
+                        Clear->Add(It->GetActorLocation());
+                    }
+                }
+            }
+        }
+
+        // Each cell gets its own stream, so the same seed scatters the same way
+        FRandomStream Stream(HashCombine(GetTypeHash(UsedSeed), GetTypeHash(Pair.Key)));
+        const FVector Centre = GetActorLocation() + FVector(Pair.Key.X * CellSize, Pair.Key.Y * CellSize, 0.0f);
+        ScatterChunk(*Level, *Kit, Scatter, Stream, Centre, *Clear, Counts);
+    }
+
+    for (const TPair<FName, int32>& Count : Counts)
+    {
+        UE_LOG(LogTemp, Log, TEXT("ProcLevelGenerator: Scattered %d %s."), Count.Value, *Count.Key.ToString());
+    }
+}
+
+void AProcLevelGenerator::ScatterChunk(const ULevel& Level, const UChunkThemeKit& Kit, const UThemeScatter& Scatter, FRandomStream& Stream, const FVector& Centre, const TArray<FVector>& Clear, TMap<FName, int32>& Counts) const
+{
+    const float Half = Map.Catalog->CellSize * 0.5f;
+    auto RandomPoint = [&Stream, &Centre, Half]() { return Centre + FVector(Stream.FRandRange(-Half, Half), Stream.FRandRange(-Half, Half), 0.0f); };
+    TArray<FVector> Taken;
+
+    // Some of the chunk's streetlights are knocked over, toward the road along their arm or either way along the sidewalk
+    if (Kit.Streetlight)
+    {
+        for (AActor* Actor : Level.Actors)
+        {
+            AStaticMeshActor* Light = Cast<AStaticMeshActor>(Actor);
+            const FDamageLevel* Damage = Light ? DamageAt(Light->GetActorLocation()) : nullptr;
+            const float FallChance = Damage ? Damage->FallenLightChance : Scatter.FallenLightChance;
+            if (Light == nullptr || Light->GetStaticMeshComponent()->GetStaticMesh() != Kit.Streetlight || Stream.FRand() >= FallChance)
+            {
+                continue;
+            }
+            const int32 Way = Stream.RandRange(0, 2);
+            const FVector Fall = Way == 0 ? Light->GetActorRightVector() : (Way == 1 ? Light->GetActorForwardVector() : -Light->GetActorForwardVector());
+            const FQuat Lean(FVector::CrossProduct(FVector::UpVector, Fall).GetSafeNormal(), FMath::DegreesToRadians(Stream.FRandRange(Scatter.FallenLightMinLean, Scatter.FallenLightMaxLean)));
+            if (AActor* Fallen = SpawnWalkPiece(Kit.Streetlight, Light->GetActorLocation(), (Lean * Light->GetActorQuat()).Rotator(), Light->GetActorScale3D(), nullptr))
+            {
+                Fallen->SetActorEnableCollision(false);
+                Light->SetActorHiddenInGame(true);
+                Light->SetActorEnableCollision(false);
+                ++Counts.FindOrAdd(TEXT("fallen streetlights"));
+            }
+        }
+    }
+
+    // A disaster leaves more wreckage the worse the damage here
+    const FDamageLevel* Damage = DamageAt(Centre);
+    const float Amount = Damage ? Damage->ScatterScale : 1.0f;
+
+    for (const FScatterGroup& Group : Scatter.Groups)
+    {
+        if (Group.Meshes.Num() == 0 || Group.Spots.Num() == 0)
+        {
+            continue;
+        }
+        const int32 Want = FMath::RoundToInt(Stream.RandRange(Group.MinPerChunk, FMath::Max(Group.MinPerChunk, Group.MaxPerChunk)) * Amount);
+        int32 Placed = 0;
+        for (int32 Try = 0; Try < Scatter.Tries && Placed < Want; ++Try)
+        {
+            const TOptional<FScatterSpot> Spot = FindScatterSpot(Kit, Scatter, RandomPoint());
+            if (!Spot.IsSet() || !Group.Spots.Contains(Spot->Kind) || !IsSpotFree(Spot->Location, Group.Spacing, Scatter.MarkerClearance, Taken, Clear))
+            {
+                continue;
+            }
+            UStaticMesh* Mesh = Group.Meshes[Stream.RandRange(0, Group.Meshes.Num() - 1)];
+            const TOptional<FVector> At = Mesh ? PlaceScatterPiece(*Mesh, Group, Scatter, Spot.GetValue(), Stream) : TOptional<FVector>();
+            if (At.IsSet())
+            {
+                Taken.Add(At.GetValue());
+                ++Placed;
+            }
+        }
+        Counts.FindOrAdd(Group.Name) += Placed;
+    }
+
+    // Bodies go last, so the sitting ones can lean on what's already there
+    if (Scatter.LyingBodies.Num() == 0)
+    {
+        return;
+    }
+    const int32 Want = FMath::RoundToInt(Stream.RandRange(Scatter.MinBodies, FMath::Max(Scatter.MinBodies, Scatter.MaxBodies)) * Amount);
+    int32 Placed = 0;
+    for (int32 Try = 0; Try < Scatter.Tries && Placed < Want; ++Try)
+    {
+        const TOptional<FScatterSpot> Spot = FindScatterSpot(Kit, Scatter, RandomPoint());
+        if (!Spot.IsSet() || !Scatter.BodySpots.Contains(Spot->Kind) || !IsSpotFree(Spot->Location, Scatter.BodySpacing, Scatter.MarkerClearance, Taken, Clear))
+        {
+            continue;
+        }
+        const TOptional<FVector> At = PlaceBody(Scatter, Spot->Location, Stream);
+        if (!At.IsSet())
+        {
+            continue;
+        }
+        Taken.Add(At.GetValue());
+        ++Placed;
+
+        // Some fell together
+        if (Stream.FRand() < Scatter.ClusterChance)
+        {
+            for (int32 Near = Stream.RandRange(1, 2); Near > 0 && Placed < Want; --Near)
+            {
+                const FVector Offset = FRotator(0.0f, Stream.FRandRange(-180.0f, 180.0f), 0.0f).Vector() * Stream.FRandRange(Scatter.BodySpacing, Scatter.ClusterRadius);
+                const TOptional<FScatterSpot> Beside = FindScatterSpot(Kit, Scatter, At.GetValue() + Offset);
+                if (Beside.IsSet() && Scatter.BodySpots.Contains(Beside->Kind) && IsSpotFree(Beside->Location, Scatter.BodySpacing, Scatter.MarkerClearance, Taken, Clear))
+                {
+                    const TOptional<FVector> Next = PlaceBody(Scatter, Beside->Location, Stream);
+                    if (Next.IsSet())
+                    {
+                        Taken.Add(Next.GetValue());
+                        ++Placed;
+                    }
+                }
+            }
+        }
+    }
+    Counts.FindOrAdd(TEXT("bodies")) += Placed;
+}
+
+TOptional<AProcLevelGenerator::FScatterSpot> AProcLevelGenerator::FindScatterSpot(const UChunkThemeKit& Kit, const UThemeScatter& Scatter, const FVector& Point) const
+{
+    const float Floor = GetActorLocation().Z;
+    FHitResult Hit;
+    // Straight down onto whatever is there. Only the theme's road and sidewalk count.
+    if (!GetWorld()->LineTraceSingleByChannel(Hit, FVector(Point.X, Point.Y, Floor + Scatter.TraceHeight), FVector(Point.X, Point.Y, Floor - Kit.SidewalkHeight), ECC_Visibility) || Hit.GetComponent() == nullptr)
+    {
+        return {};
+    }
+    const UMaterialInterface* Surface = Hit.GetComponent()->GetMaterial(0);
+    const float Height = Hit.ImpactPoint.Z - Floor;
+    bool bRoad = false;
+    if (Kit.RoadMaterial && Surface == Kit.RoadMaterial && FMath::Abs(Height) < Kit.SidewalkHeight * 0.5f)
+    {
+        bRoad = true;
+    }
+    else if (!(Kit.SidewalkMaterial && Surface == Kit.SidewalkMaterial && Height > Kit.SidewalkHeight * 0.5f && Height < Kit.SidewalkHeight * 2.0f))
+    {
+        return {};
+    }
+
+    FScatterSpot Spot;
+    Spot.Location = Hit.ImpactPoint;
+    // A road spot looks for a curb at half its height, a sidewalk spot for a wall above the street clutter. Cells only turn in quarters, so the world axes are the chunk's.
+    const FVector From = Spot.Location + FVector::UpVector * (bRoad ? Kit.SidewalkHeight * 0.5f : Scatter.WallProbeHeight);
+    for (const FVector& Dir : { FVector::ForwardVector, -FVector::ForwardVector, FVector::RightVector, -FVector::RightVector })
+    {
+        FHitResult Side;
+        if (GetWorld()->LineTraceSingleByChannel(Side, From, From + Dir * Scatter.EdgeReach, ECC_Visibility) && (Spot.Edge.IsZero() || Side.Distance < Spot.EdgeDistance))
+        {
+            Spot.Edge = Dir;
+            Spot.EdgeDistance = Side.Distance;
+        }
+    }
+    const bool bOpen = Spot.Edge.IsZero();
+    Spot.Kind = bRoad ? (bOpen ? EScatterSpot::Road : EScatterSpot::Curb) : (bOpen ? EScatterSpot::Sidewalk : EScatterSpot::WallFoot);
+    return Spot;
+}
+
+bool AProcLevelGenerator::IsSpotFree(const FVector& Location, float Spacing, float Clearance, const TArray<FVector>& Taken, const TArray<FVector>& Clear) const
+{
+    for (const FVector& Other : Taken)
+    {
+        if (FVector::DistSquared2D(Location, Other) < FMath::Square(Spacing))
+        {
+            return false;
+        }
+    }
+    for (const FVector& Keep : Clear)
+    {
+        if (FVector::DistSquared2D(Location, Keep) < FMath::Square(Clearance))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+TOptional<FVector> AProcLevelGenerator::PlaceScatterPiece(UStaticMesh& Mesh, const FScatterGroup& Group, const UThemeScatter& Scatter, const FScatterSpot& Spot, FRandomStream& Stream) const
+{
+    // Anything that cuts the navmesh needs a curb or wall at its back, or it could close the street off any way
+    const bool bOpen = Spot.Edge.IsZero();
+    if (Group.bBlocksPath && bOpen)
+    {
+        return {};
+    }
+
+    const float Scale = Stream.FRandRange(Group.MinScale, FMath::Max(Group.MinScale, Group.MaxScale));
+    const FBox Bounds = Mesh.GetBoundingBox();
+    const float Yaw = bOpen ? Stream.FRandRange(-180.0f, 180.0f) : Spot.Edge.Rotation().Yaw + Stream.FRandRange(-Group.MaxTurn, Group.MaxTurn);
+    const FRotator Rotation(Stream.FRandRange(-Group.MaxTilt, Group.MaxTilt), Yaw, Stream.FRandRange(-Group.MaxTilt, Group.MaxTilt));
+
+    // Up against the curb or wall, a gap short of it, with its bottom on the ground
+    FVector Location = Spot.Location;
+    if (!bOpen)
+    {
+        Location += Spot.Edge * (Spot.EdgeDistance - Bounds.Max.X * Scale - Scatter.EdgeGap);
+    }
+    const float* Rest = Group.RestHeights.Find(&Mesh);
+    const float RestHeight = Rest ? *Rest * Scale : 0.0f;
+    Location.Z += -Bounds.Min.Z * Scale - RestHeight - Group.Sink;
+
+    // Clear of walls, pillars and everything scattered before it, tested from a little off the ground up.
+    // What hangs below the rest height is in the ground, so the test starts above it.
+    FVector Extent = Bounds.GetExtent() * Scale * Scatter.OverlapShrink;
+    const float Lift = (FMath::Min(Scatter.GroundClearance, Extent.Z) + FMath::Min(RestHeight, Extent.Z)) * 0.5f;
+    Extent.Z -= Lift;
+    const FVector BoxCentre = Location + Rotation.RotateVector(Bounds.GetCenter() * Scale) + FVector::UpVector * Lift;
+    if (GetWorld()->OverlapAnyTestByObjectType(BoxCentre, Rotation.Quaternion(), FCollisionObjectQueryParams(FCollisionObjectQueryParams::AllObjects), FCollisionShape::MakeBox(Extent)))
+    {
+        return {};
+    }
+
+    // A blocking piece leaves the road its clear lane, from its far side across to whatever stands opposite
+    if (Group.bBlocksPath)
+    {
+        const FVector Far = Location + Spot.Edge * Bounds.Min.X * Scale + FVector::UpVector * Scatter.LaneProbeHeight;
+        FHitResult Across;
+        if (GetWorld()->LineTraceSingleByChannel(Across, Far, Far - Spot.Edge * Scatter.ClearLane, ECC_Visibility))
+        {
+            return {};
+        }
+    }
+
+    AActor* Piece = SpawnWalkPiece(&Mesh, Location, Rotation, FVector(Scale), nullptr);
+    if (Piece == nullptr)
+    {
+        return {};
+    }
+    if (!Group.bBlocksPath)
+    {
+        // Small pieces let pawns through and stay out of the navmesh, but still stop shots and traces
+        UStaticMeshComponent* Component = CastChecked<AStaticMeshActor>(Piece)->GetStaticMeshComponent();
+        Component->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+        Component->SetCanEverAffectNavigation(false);
+    }
+    return Location;
+}
+
+TOptional<FVector> AProcLevelGenerator::PlaceBody(const UThemeScatter& Scatter, const FVector& Location, FRandomStream& Stream) const
+{
+    FVector At = Location;
+    FVector Facing = FRotator(0.0f, Stream.FRandRange(-180.0f, 180.0f), 0.0f).Vector();
+    const TArray<TObjectPtr<UStaticMesh>>* Bodies = &Scatter.LyingBodies;
+
+    // A sitting body needs a wall, wreck or pile close behind it, and sits with its back to the nearest one. Otherwise it lies down.
+    if (Scatter.SittingBodies.Num() > 0 && Stream.FRand() < Scatter.SitChance)
+    {
+        const FVector From = Location + FVector::UpVector * Scatter.LeanProbeHeight;
+        TOptional<FHitResult> Back;
+        for (int32 Step = 0; Step < 8; ++Step)
+        {
+            FHitResult Hit;
+            if (GetWorld()->LineTraceSingleByChannel(Hit, From, From + FRotator(0.0f, Step * 45.0f, 0.0f).Vector() * Scatter.LeanReach, ECC_Visibility)
+                && (!Back.IsSet() || Hit.Distance < Back->Distance))
+            {
+                Back = Hit;
+            }
+        }
+        if (Back.IsSet())
+        {
+            const FVector Out = FVector(Back->ImpactNormal.X, Back->ImpactNormal.Y, 0.0f).GetSafeNormal();
+            if (!Out.IsZero())
+            {
+                Facing = Out;
+                At = FVector(Back->ImpactPoint.X, Back->ImpactPoint.Y, Location.Z) + Out * Scatter.SitBack;
+                Bodies = &Scatter.SittingBodies;
+            }
+        }
+    }
+
+    UStaticMesh* Mesh = (*Bodies)[Stream.RandRange(0, Bodies->Num() - 1)];
+    AActor* Body = Mesh ? SpawnWalkPiece(Mesh, At, FRotator(0.0f, Facing.Rotation().Yaw + Scatter.BodyMeshYaw, 0.0f), FVector::OneVector, nullptr) : nullptr;
+    if (Body == nullptr)
+    {
+        return {};
+    }
+    UStaticMeshComponent* Component = CastChecked<AStaticMeshActor>(Body)->GetStaticMeshComponent();
+    if (Scatter.BodyMaterial)
+    {
+        for (int32 Slot = 0; Slot < Component->GetNumMaterials(); ++Slot)
+        {
+            Component->SetMaterial(Slot, Scatter.BodyMaterial);
+        }
+    }
+    // Out of everyone's way and out of the navmesh
+    Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Component->SetCanEverAffectNavigation(false);
+    return At;
 }
 
 AChunkSideStub* AProcLevelGenerator::FindSideStub(const FIntPoint& Cell, int32 WorldSide) const

@@ -117,6 +117,7 @@ void UCodeGameInstance::SaveCustomSettings()
 	GConfig->SetBool(Section, TEXT("LightShafts"), bLightShaftsEnabled, GGameUserSettingsIni);
 	GConfig->SetBool(Section, TEXT("LensFlares"), bLensFlaresEnabled, GGameUserSettingsIni);
 	GConfig->SetBool(Section, TEXT("MotionBlur"), bMotionBlurEnabled, GGameUserSettingsIni);
+	GConfig->SetBool(Section, TEXT("Dispatcher"), bDispatcherEnabled, GGameUserSettingsIni);
 
 	GConfig->Flush(false, GGameUserSettingsIni);
 }
@@ -136,6 +137,7 @@ void UCodeGameInstance::LoadAndApplyCustomSettings()
 	GConfig->GetBool(Section, TEXT("LightShafts"), bLightShaftsEnabled, GGameUserSettingsIni);
 	GConfig->GetBool(Section, TEXT("LensFlares"), bLensFlaresEnabled, GGameUserSettingsIni);
 	GConfig->GetBool(Section, TEXT("MotionBlur"), bMotionBlurEnabled, GGameUserSettingsIni);
+	GConfig->GetBool(Section, TEXT("Dispatcher"), bDispatcherEnabled, GGameUserSettingsIni);
 
 	RavenWatchSettingsConfig::SetCVarInt(TEXT("r.AmbientOcclusionLevels"), bAmbientOcclusionEnabled ? -1 : 0);
 	RavenWatchSettingsConfig::SetCVarInt(TEXT("r.DepthOfFieldQuality"), bDepthOfFieldEnabled ? 2 : 0);
@@ -163,6 +165,16 @@ void UCodeGameInstance::ResetSession()
 bool UCodeGameInstance::IsSessionActive() const
 {
 	return SessionData.bSessionActive;
+}
+
+bool UCodeGameInstance::MarkCallSeen(FName Key)
+{
+	if (SessionData.SeenCalls.Contains(Key))
+	{
+		return false;
+	}
+	SessionData.SeenCalls.Add(Key);
+	return true;
 }
 
 void UCodeGameInstance::TravelToLevel(const FString& LevelName, bool bCaptureItems)

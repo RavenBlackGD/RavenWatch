@@ -49,3 +49,12 @@ void UWBP_ButtonWithText::FocusInnerButton()
 		BackgroundButton->SetKeyboardFocus();
 	}
 }
+
+void UWBP_ButtonWithText::SetInfo(const FText& NewInfo)
+{
+	Info = NewInfo;
+	if (Information)
+	{
+		Information->SetText(Info);
+	}
+}

@@ -9,6 +9,7 @@
 
 class UStaticMesh;
 class UMaterialInterface;
+class UThemeScatter;
 
 // One row of pieces across a building front, set at a height above the street
 USTRUCT(BlueprintType)
@@ -56,6 +57,10 @@ public:
     // Height of the building core behind the front, where the roof sits
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Front, meta = (ClampMin = "100.0"))
     float RoofHeight = 1200.0f;
+
+    // Turn applied to every piece first, for sets built facing another way than +X with their width along Y
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Front, meta = (ClampMin = "-180.0", ClampMax = "180.0"))
+    float PieceYaw = 0.0f;
 };
 
 // How one art theme dresses a graybox chunk, from the street surface to the building fronts
@@ -132,6 +137,10 @@ public:
     // Streetlights go on alternate sides of the street, about this far apart
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Street, meta = (ClampMin = "100.0"))
     float StreetlightSpacing = 2000.0f;
+
+    // Wrecks, rubble, fallen streetlights and bodies scattered over this theme's chunks when a level is built. Empty for none.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Scatter)
+    TObjectPtr<UThemeScatter> Scatter;
 
     // Building fronts to pick from. Neighbouring buildings get different styles.
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Buildings)
