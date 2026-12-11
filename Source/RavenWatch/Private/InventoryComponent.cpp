@@ -204,6 +204,7 @@ FText UInventoryComponent::GetCharacterStatsSummary() const
 	return FText::FromString(Summary);
 }
 
+
 TArray<FInventoryStatRow> UInventoryComponent::GetCharacterStatRows() const
 {
 	TArray<FInventoryStatRow> Rows;
@@ -225,38 +226,119 @@ TArray<FInventoryStatRow> UInventoryComponent::GetCharacterStatRows() const
 	const auto Combat = UCombatAttributeSet::StaticClass();
 	const auto Player = UPlayerAttributeSet::StaticClass();
 
-	auto AddStat = [&](const TCHAR* Label, TSubclassOf<UAttributeSetBase> SetClass, FName AttributeName, bool bRightColumn, bool bPercent = false)
+	// Controls how a stat is displayed, not how modifiers are calculated.
+	enum class EStatFormat : uint8
+	{
+		Flat,
+		Percentage
+	};
+
+	struct FStatDefinition
+	{
+		const TCHAR* DisplayName;
+		TSubclassOf<UAttributeSetBase> SetClass;
+		FName AttributeName;
+		EStatFormat Format;
+		bool bAlwaysVisible;
+		bool bPreferredRightColumn;
+	};
+
+	// Stat definitions also determine display order.
+	// Essential stats remain visible at zero.
+	// Optional stats are hidden when their value is <= 0.
+	const TArray<FStatDefinition> Definitions =
+	{
+		// Essential resources and primary attributes
+		{ TEXT("Max Health"), Combat, TEXT("MaxHealth"), EStatFormat::Flat, true, false },
+		{ TEXT("Max Mana"), Player, TEXT("MaxMana"), EStatFormat::Flat, true, false },
+		{ TEXT("Strength"), Player, TEXT("Strength"), EStatFormat::Flat, true, false },
+		{ TEXT("Dexterity"), Player, TEXT("Dexterity"), EStatFormat::Flat, true, false },
+		{ TEXT("Intelligence"), Player, TEXT("Intelligence"), EStatFormat::Flat, true, false },
+
+		// Core combat stats
+		{ TEXT("Physical Damage"), Combat, TEXT("DamageAmount"), EStatFormat::Flat, true, true },
+		{ TEXT("Attack Speed"), Combat, TEXT("AttackSpeed"), EStatFormat::Percentage, true, true },
+		{ TEXT("Critical Chance"), Combat, TEXT("CriticalChance"), EStatFormat::Percentage, false, true },
+		{ TEXT("Critical Damage"), Combat, TEXT("CriticalDamage"), EStatFormat::Percentage, false, true },
+		{ TEXT("Armor"), Combat, TEXT("Armor"), EStatFormat::Flat, false, true },
+		{ TEXT("Evade Chance"), Combat, TEXT("EvadeChance"), EStatFormat::Percentage, false, true },
+		{ TEXT("Movement Speed"), Combat, TEXT("MovementSpeed"), EStatFormat::Percentage, true, false },
+
+		// Flat elemental damage
+		{ TEXT("Fire Damage"), Combat, TEXT("FlatFireDamage"), EStatFormat::Flat, false, true },
+		{ TEXT("Cold Damage"), Combat, TEXT("FlatColdDamage"), EStatFormat::Flat, false, true },
+		{ TEXT("Lightning Damage"), Combat, TEXT("FlatLightningDamage"), EStatFormat::Flat, false, true },
+
+		// Increased elemental damage
+		{ TEXT("Increased Fire Damage"), Combat, TEXT("IncreasedFireDamage"), EStatFormat::Percentage, false, true },
+		{ TEXT("Increased Cold Damage"), Combat, TEXT("IncreasedColdDamage"), EStatFormat::Percentage, false, true },
+		{ TEXT("Increased Lightning Damage"), Combat, TEXT("IncreasedLightningDamage"), EStatFormat::Percentage, false, true },
+
+		// Elemental resistances
+		{ TEXT("Fire Resistance"), Combat, TEXT("FireResistance"), EStatFormat::Percentage, false, false },
+		{ TEXT("Cold Resistance"), Combat, TEXT("ColdResistance"), EStatFormat::Percentage, false, false },
+		{ TEXT("Lightning Resistance"), Combat, TEXT("LightningResistance"), EStatFormat::Percentage, false, false },
+
+		// Physical and elemental penetration
+		{ TEXT("Physical Penetration"), Combat, TEXT("PhysicalPenetration"), EStatFormat::Percentage, false, true },
+		{ TEXT("Fire Penetration"), Combat, TEXT("FirePenetration"), EStatFormat::Percentage, false, true },
+		{ TEXT("Cold Penetration"), Combat, TEXT("ColdPenetration"), EStatFormat::Percentage, false, true },
+		{ TEXT("Lightning Penetration"), Combat, TEXT("LightningPenetration"), EStatFormat::Percentage, false, true }
+	};
+
+	TArray<FInventoryStatRow> LeftRows;
+	TArray<FInventoryStatRow> RightRows;
+
+	// Build only the rows that should currently be visible.
+	for (const FStatDefinition& Definition : Definitions)
+	{
+		float Value = 0.0f;
+
+		if (!Attributes->GetAttributeValue(Definition.SetClass, Definition.AttributeName, Value))
 		{
-			float Value = 0.0f;
+			continue;
+		}
 
-			if (Attributes->GetAttributeValue(SetClass, AttributeName, Value))
-			{
-				FInventoryStatRow Row;
+		if (!Definition.bAlwaysVisible && Value <= 0.001f)
+		{
+			continue;
+		}
 
-				Row.StatName = FText::FromString(Label);
-				Row.StatValue = FText::FromString(bPercent ? FString::Printf(TEXT("%.0f%%"), Value) : FString::Printf(TEXT("%.0f"), Value));
+		FInventoryStatRow Row;
+		Row.StatName = FText::FromString(Definition.DisplayName);
+		Row.StatValue = FText::FromString(Definition.Format == EStatFormat::Percentage ? FString::Printf(TEXT("%.0f%%"), Value) : FString::Printf(TEXT("%.0f"), Value));
+		Row.bRightColumn = Definition.bPreferredRightColumn;
 
-				Row.bRightColumn = bRightColumn;
+		if (Definition.bPreferredRightColumn)
+		{
+			RightRows.Add(Row);
+		}
+		else
+		{
+			LeftRows.Add(Row);
+		}
+	}
 
-				Rows.Add(Row);
-			}
-		};
+	// Balance the columns without changing the relative order
+	// of the rows that remain in each column.
+	while (FMath::Abs(LeftRows.Num() - RightRows.Num()) > 1)
+	{
+		if (LeftRows.Num() > RightRows.Num())
+		{
+			FInventoryStatRow MovedRow = LeftRows.Pop();
+			MovedRow.bRightColumn = true;
+			RightRows.Add(MovedRow);
+		}
+		else
+		{
+			FInventoryStatRow MovedRow = RightRows.Pop();
+			MovedRow.bRightColumn = false;
+			LeftRows.Add(MovedRow);
+		}
+	}
 
-	// LEFT COLUMN: Resources and primary attributes
-	AddStat(TEXT("Max Health"), Combat, TEXT("MaxHealth"), false);
-	AddStat(TEXT("Max Mana"), Player, TEXT("MaxMana"), false);
-	AddStat(TEXT("Strength"), Player, TEXT("Strength"), false);
-	AddStat(TEXT("Dexterity"), Player, TEXT("Dexterity"), false);
-	AddStat(TEXT("Intelligence"), Player, TEXT("Intelligence"), false);
-	AddStat(TEXT("Movement Speed"), Combat, TEXT("MovementSpeed"), false, true);
-
-	// RIGHT COLUMN: Combat statistics
-	AddStat(TEXT("Armor"), Combat, TEXT("Armor"), true);
-	AddStat(TEXT("Damage"), Combat, TEXT("DamageAmount"), true);
-	AddStat(TEXT("Attack Speed"), Combat, TEXT("AttackSpeed"), true, true);
-	AddStat(TEXT("Crit Chance"), Combat, TEXT("CriticalChance"), true, true);
-	AddStat(TEXT("Crit Damage"), Combat, TEXT("CriticalDamage"), true, true);
-	AddStat(TEXT("Evade Chance"), Combat, TEXT("EvadeChance"), true, true);
+	Rows.Append(LeftRows);
+	Rows.Append(RightRows);
 
 	return Rows;
 }

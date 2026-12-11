@@ -46,7 +46,16 @@ enum class EEquipmentStat : uint8
 
 	IncreasedFireDamage,
 	IncreasedColdDamage,
-	IncreasedLightningDamage
+	IncreasedLightningDamage,
+
+	FireResistance,
+	ColdResistance,
+	LightningResistance,
+
+	PhysicalPenetration,
+	FirePenetration,
+	ColdPenetration,
+	LightningPenetration
 };
 
 USTRUCT(BlueprintType)

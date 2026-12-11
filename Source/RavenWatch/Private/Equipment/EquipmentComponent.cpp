@@ -72,6 +72,27 @@ namespace
 		case EEquipmentStat::IncreasedLightningDamage:
 			return { UCombatAttributeSet::StaticClass(), TEXT("IncreasedLightningDamage") };
 
+		case EEquipmentStat::FireResistance:
+			return { UCombatAttributeSet::StaticClass(), TEXT("FireResistance") };
+
+		case EEquipmentStat::ColdResistance:
+			return { UCombatAttributeSet::StaticClass(), TEXT("ColdResistance") };
+
+		case EEquipmentStat::LightningResistance:
+			return { UCombatAttributeSet::StaticClass(), TEXT("LightningResistance") };
+
+		case EEquipmentStat::PhysicalPenetration:
+			return { UCombatAttributeSet::StaticClass(), TEXT("PhysicalPenetration") };
+
+		case EEquipmentStat::FirePenetration:
+			return { UCombatAttributeSet::StaticClass(), TEXT("FirePenetration") };
+
+		case EEquipmentStat::ColdPenetration:
+			return { UCombatAttributeSet::StaticClass(), TEXT("ColdPenetration") };
+
+		case EEquipmentStat::LightningPenetration:
+			return { UCombatAttributeSet::StaticClass(), TEXT("LightningPenetration") };
+
 		default:
 			return { nullptr, NAME_None };
 		}

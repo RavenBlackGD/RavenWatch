@@ -58,7 +58,13 @@ namespace
 
 		AddModifier(EEquipmentStat::FlatColdDamage, EAffixType::Prefix, 3, 15, AllSlots);
 
-		AddModifier(EEquipmentStat::FlatLightningDamage, EAffixType::Prefix, 3, 15, AllSlots);
+		AddModifier(EEquipmentStat::PhysicalPenetration, EAffixType::Prefix, 3, 15, AllSlots);
+
+		AddModifier(EEquipmentStat::FirePenetration, EAffixType::Prefix, 3, 15, AllSlots);
+
+		AddModifier(EEquipmentStat::ColdPenetration, EAffixType::Prefix, 3, 15, AllSlots);
+
+		AddModifier(EEquipmentStat::LightningPenetration, EAffixType::Prefix, 3, 15, AllSlots);
 
 		// ---- SUFFIXES ----
 
@@ -76,7 +82,13 @@ namespace
 
 		AddModifier(EEquipmentStat::IncreasedColdDamage, EAffixType::Suffix, 5, 25, AllSlots);
 
-		AddModifier(EEquipmentStat::IncreasedLightningDamage, EAffixType::Suffix, 5, 25, AllSlots);
+		AddModifier(EEquipmentStat::IncreasedLightningDamage, EAffixType::Suffix, 5, 20, AllSlots);
+
+		AddModifier(EEquipmentStat::FireResistance, EAffixType::Suffix, 5, 20, AllSlots);
+
+		AddModifier(EEquipmentStat::ColdResistance, EAffixType::Suffix, 5, 20, AllSlots);
+
+		AddModifier(EEquipmentStat::LightningResistance, EAffixType::Suffix, 5, 20, AllSlots);
 
 		return Pool;
 	}

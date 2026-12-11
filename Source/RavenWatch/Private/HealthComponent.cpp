@@ -66,11 +66,27 @@ void UHealthComponent::InitializeHealth(float NewMaxHealth)
     OnHeal.Broadcast(GetHealthRatio());
 }
 
+void UHealthComponent::ReceiveCombatDamage(const FCombatDamageResult& IncomingDamage)
+{
+    if (CurrentHealth <= 0.0f)
+    {
+        return;
+    }
+
+    float FinalDamage = FMath::Max(0.0f, IncomingDamage.Damage);
+
+    if (const UCombatComponent* Combat = GetOwner()->FindComponentByClass<UCombatComponent>())
+    {
+        FinalDamage = Combat->CalculateMitigatedTypedDamage(IncomingDamage);
+    }
+
+    ApplyFinalDamage(FinalDamage);
+}
+
 // Runs every time the owner takes damage
 void UHealthComponent::HandleTakeAnyDamage(AActor* DamagedActor, float Damage, const UDamageType* DamageType, AController* InstigatedBy, AActor* DamageCauser)
 {
-    // Ignore zero damage or damage after death
-    if (CurrentHealth <= 0.0f || Damage == 0.0f)
+    if (CurrentHealth <= 0.0f || FMath::IsNearlyZero(Damage))
     {
         return;
     }
@@ -83,24 +99,24 @@ void UHealthComponent::HandleTakeAnyDamage(AActor* DamagedActor, float Damage, c
         {
             FinalDamage = Combat->CalculateMitigatedDamage(Damage);
         }
-
-        if (FinalDamage <= 0.0f)
-        {
-            return;
-        }
     }
 
-    // Lower health but never below zero or above max
+    ApplyFinalDamage(FinalDamage);
+}
+void UHealthComponent::ApplyFinalDamage(float FinalDamage)
+{
+    if (CurrentHealth <= 0.0f || FMath::IsNearlyZero(FinalDamage))
+    {
+        return;
+    }
+
     CurrentHealth = FMath::Clamp(CurrentHealth - FinalDamage, 0.0f, MaxHealth);
 
     if (FinalDamage < 0.0f)
     {
         OnHeal.Broadcast(GetHealthRatio());
-        UE_LOG(LogTemp, Log, TEXT("HealthComponent: Healed. Health is now %f."), CurrentHealth);
         return;
     }
-
-    UE_LOG(LogTemp, Log, TEXT("HealthComponent: Took %f damage. Health is now %f."), FinalDamage, CurrentHealth);
 
     if (CurrentHealth <= 0.0f)
     {

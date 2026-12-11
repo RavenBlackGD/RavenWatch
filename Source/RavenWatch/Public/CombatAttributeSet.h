@@ -29,6 +29,29 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Combat|Defense")
 	FAttribute EvadeChance;
 
+	// Elemental resistances
+	UPROPERTY(EditDefaultsOnly, Category = "Combat|Defense|Resistance")
+	FAttribute FireResistance;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Combat|Defense|Resistance")
+	FAttribute ColdResistance;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Combat|Defense|Resistance")
+	FAttribute LightningResistance;
+
+	// Damage penetration
+	UPROPERTY(EditDefaultsOnly, Category = "Combat|Offense|Penetration")
+	FAttribute PhysicalPenetration;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Combat|Offense|Penetration")
+	FAttribute FirePenetration;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Combat|Offense|Penetration")
+	FAttribute ColdPenetration;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Combat|Offense|Penetration")
+	FAttribute LightningPenetration;
+
 	UPROPERTY(EditDefaultsOnly, Category = "Combat|Offense")
 	FAttribute DamageAmount;
 

@@ -28,6 +28,18 @@ struct FCombatDamageResult
 
 	UPROPERTY(BlueprintReadOnly)
 	bool bWasCritical = false;
+
+	UPROPERTY(BlueprintReadOnly)
+	float PhysicalPenetration = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly)
+	float FirePenetration = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly)
+	float ColdPenetration = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly)
+	float LightningPenetration = 0.0f;
 };
 
 UCLASS( ClassGroup=(Custom), meta=(BlueprintSpawnableComponent) )
@@ -41,6 +53,9 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Combat")
 	float CalculateMitigatedDamage(float IncomingDamage) const;
+
+	UFUNCTION(BlueprintCallable, Category = "Combat")
+	float CalculateMitigatedTypedDamage(const FCombatDamageResult& IncomingDamage) const;
 
 protected:
 	// Called when the game starts

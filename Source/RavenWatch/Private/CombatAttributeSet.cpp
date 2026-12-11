@@ -10,6 +10,13 @@ UCombatAttributeSet::UCombatAttributeSet()
 	MaxHealth.Initialize(100.0f);
 	Armor.Initialize(0.0f);
 	EvadeChance.Initialize(0.0f);
+	FireResistance.Initialize(0.0f);
+	ColdResistance.Initialize(0.0f);
+	LightningResistance.Initialize(0.0f);
+	PhysicalPenetration.Initialize(0.0f);
+	FirePenetration.Initialize(0.0f);
+	ColdPenetration.Initialize(0.0f);
+	LightningPenetration.Initialize(0.0f);
 	DamageAmount.Initialize(10.0f);
 	AttackSpeed.Initialize(100.0f);
 	CriticalChance.Initialize(5.0f);

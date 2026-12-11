@@ -58,6 +58,61 @@ float UCombatComponent::CalculateMitigatedDamage(float IncomingDamage) const
 	return FMath::Max(0.0f, FinalDamage);
 }
 
+float UCombatComponent::CalculateMitigatedTypedDamage(const FCombatDamageResult& IncomingDamage) const
+{
+    const AActor* Owner = GetOwner();
+
+    if (!Owner)
+    {
+        return FMath::Max(0.0f, IncomingDamage.Damage);
+    }
+
+    const UAttributeSystem* Attributes = Owner->FindComponentByClass<UAttributeSystem>();
+
+    if (!Attributes)
+    {
+        return FMath::Max(0.0f, IncomingDamage.Damage);
+    }
+
+    const auto Combat = UCombatAttributeSet::StaticClass();
+
+    // Retrieve the defender's current attribute values.
+    auto GetStat = [&](const TCHAR* Name) -> float
+        {
+            float Value = 0.0f;
+            Attributes->GetAttributeValue(Combat, FName(Name), Value);
+            return Value;
+        };
+
+    // Roll evasion once for the entire attack.
+    const float EvadeChance = FMath::Clamp(GetStat(TEXT("EvadeChance")), 0.0f, 75.0f);
+
+    if (FMath::FRand() < EvadeChance / 100.0f)
+    {
+        return 0.0f;
+    }
+
+    // Physical damage: penetration ignores a percentage of the target's armor.
+    const float Armor = FMath::Max(0.0f, GetStat(TEXT("Armor")));
+    const float PhysicalPenetration = FMath::Clamp(IncomingDamage.PhysicalPenetration, 0.0f, 100.0f);
+    const float EffectiveArmor = Armor * (1.0f - PhysicalPenetration / 100.0f);
+    const float PhysicalReduction = FMath::Min(0.90f, EffectiveArmor / (100.0f + EffectiveArmor));
+    const float PhysicalDamage = FMath::Max(0.0f, IncomingDamage.PhysicalDamage) * (1.0f - PhysicalReduction);
+
+    // Elemental damage: penetration reduces the target's effective resistance.
+    auto CalculateElementalDamage = [](float Damage, float Resistance, float Penetration) -> float
+        {
+            const float EffectiveResistance = FMath::Clamp(Resistance - FMath::Clamp(Penetration, 0.0f, 100.0f), 0.0f, 100.0f);
+            return FMath::Max(0.0f, Damage) * (1.0f - EffectiveResistance / 100.0f);
+        };
+
+    const float FireDamage = CalculateElementalDamage(IncomingDamage.FireDamage, GetStat(TEXT("FireResistance")), IncomingDamage.FirePenetration);
+    const float ColdDamage = CalculateElementalDamage(IncomingDamage.ColdDamage, GetStat(TEXT("ColdResistance")), IncomingDamage.ColdPenetration);
+    const float LightningDamage = CalculateElementalDamage(IncomingDamage.LightningDamage, GetStat(TEXT("LightningResistance")), IncomingDamage.LightningPenetration);
+
+    return PhysicalDamage + FireDamage + ColdDamage + LightningDamage;
+}
+
 
 
 // Called when the game starts
@@ -118,6 +173,14 @@ FCombatDamageResult UCombatComponent::CalculateAttack(float DefaultDamage) const
             Attributes->GetAttributeValue(Combat, TEXT("IncreasedColdDamage"), IncreasedCold);
 
             Attributes->GetAttributeValue(Combat, TEXT("IncreasedLightningDamage"), IncreasedLightning);
+
+			Attributes->GetAttributeValue(Combat, TEXT("PhysicalPenetration"), Result.PhysicalPenetration);
+
+			Attributes->GetAttributeValue(Combat, TEXT("FirePenetration"), Result.FirePenetration);
+
+			Attributes->GetAttributeValue(Combat, TEXT("ColdPenetration"), Result.ColdPenetration);
+
+			Attributes->GetAttributeValue(Combat, TEXT("LightningPenetration"), Result.LightningPenetration);
         }
     }
 

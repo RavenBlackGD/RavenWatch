@@ -6,6 +6,7 @@
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "HealthComponent.h"
 
 // Sets default values
 AProjectile::AProjectile()
@@ -186,7 +187,14 @@ void AProjectile::HandleOverlap(UPrimitiveComponent* OverlappedComponent, AActor
         return;
     }
 
-    UGameplayStatics::ApplyDamage(OtherActor, Damage, GetInstigatorController(), this, nullptr);
+    if (UHealthComponent* Health = OtherActor->FindComponentByClass<UHealthComponent>())
+    {
+        Health->ReceiveCombatDamage(DamageBreakdown);
+    }
+    else
+    {
+        UGameplayStatics::ApplyDamage(OtherActor, Damage, GetInstigatorController(), this, nullptr);
+    }
 
     const FString DamageMessage = FString::Printf(
         TEXT("%s | Total: %.1f | Phys: %.1f | Fire: %.1f | Cold: %.1f | Lightning: %.1f | Crit: %s"),

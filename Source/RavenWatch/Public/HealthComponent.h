@@ -9,6 +9,8 @@
 // Sends the health ratio (0 to 1) to whoever is listening
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FHealthChanged, float, Ratio);
 
+struct FCombatDamageResult;
+
 UCLASS(ClassGroup = (Custom), meta = (BlueprintSpawnableComponent))
 class RAVENWATCH_API UHealthComponent : public UActorComponent
 {
@@ -40,6 +42,9 @@ public:
     UFUNCTION(BlueprintCallable, Category = Health)
     void InitializeHealth(float NewMaxHealth);
 
+    UFUNCTION(BlueprintCallable, Category = "Health")
+    void ReceiveCombatDamage(const FCombatDamageResult& IncomingDamage);
+
 protected:
     // Called when the game starts
     virtual void BeginPlay() override;
@@ -55,4 +60,6 @@ protected:
     // Bound to the owner's OnTakeAnyDamage
     UFUNCTION()
     void HandleTakeAnyDamage(AActor* DamagedActor, float Damage, const class UDamageType* DamageType, class AController* InstigatedBy, AActor* DamageCauser);
+
+    void ApplyFinalDamage(float FinalDamage);
 };
