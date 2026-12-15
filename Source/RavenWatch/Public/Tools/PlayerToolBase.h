@@ -147,14 +147,15 @@ public:
 	// Could be expanded to support more abilities in the future
 	virtual void ActivateAbility(int32 AbilityIndex) override;
 
-	// skill tree shown when this tool is equipped
-	virtual UDataTable* GetSkillTreeDataTable() const override { return SkillTreeDataTable; }
-	virtual TSoftObjectPtr<UTexture2D> GetSkillTreeHubIcon() const override { return SkillTreeHubIcon; }
-
 	// Initializes this tool's child-defined upgrade tree once.
 	void InitializeUpgradeTree();
 
 	// Read-only access for the controller and UI.
+    UToolUpgradeTreeComponent* GetUpgradeTreeComponent()
+	{
+		return UpgradeTreeComponent;
+	}
+
 	const UToolUpgradeTreeComponent* GetUpgradeTreeComponent() const
 	{
 		return UpgradeTreeComponent;
@@ -166,16 +167,6 @@ public:
 
 	// Child classes define their own nodes and relationships.
 	virtual void BuildUpgradeTree();
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Skill Tree")
-	TObjectPtr<UDataTable> SkillTreeDataTable;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Skill Tree")
-	TSoftObjectPtr<UTexture2D> SkillTreeHubIcon;
-
-	// unspent skill points for this tool
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Skill Tree")
-	int32 SkillPoints = 5;
 
 	// skills already unlocked on this tool
 	UPROPERTY(BlueprintReadOnly, Category = "Skill Tree")

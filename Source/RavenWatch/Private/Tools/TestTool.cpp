@@ -112,7 +112,6 @@ void ATestTool::BuildUpgradeTree()
 			TEXT("Improves damage and attack speed."));
 	DamageTuning.UpgradeType = EToolUpgradeType::Minor;
 	DamageTuning.UpgradeCost = 15;
-	DamageTuning.ParentUpgradeIDs.Add(CoreCalibrationID);
 	DamageTuning.UpgradeModifiers.Add(
 		MakePercentModifier(
 			GET_MEMBER_NAME_CHECKED(

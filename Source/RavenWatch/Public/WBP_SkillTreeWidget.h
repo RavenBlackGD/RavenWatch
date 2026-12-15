@@ -6,10 +6,12 @@
 #include "Blueprint/UserWidget.h"
 #include "Engine/DataTable.h"
 #include "Engine/Texture2D.h"
+#include "Tools/ToolUpgradeTreeComponent.h"
 #include "WBP_SkillTreeWidget.generated.h"
 
 
 class UWBP_ButtonWithText;
+class UWBP_SkillTreeNodes;
 class UCanvasPanel;
 class UImage;
 class UTextBlock;
@@ -48,6 +50,18 @@ struct FRavenSkillNodeData : public FTableRowBase
 	// Prerequisite skill IDs (empty = connected to center hub)
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Graph")
 	TArray<FName> PrerequisiteSkillIDs;
+
+	// Upgrade type for visual styling (Minor, Major, Capstone)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Visuals")
+	EToolUpgradeType UpgradeType = EToolUpgradeType::Minor;
+
+	// Upgrade group for visual styling (None, AbilityOneCapstone, AbilityTwoCapstone)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Visuals")
+	EToolUpgradeGroup UpgradeGroup = EToolUpgradeGroup::None;
+
+	// Whether this skill can be toggled on/off (true) or is always active when unlocked (false)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Skill")
+	bool bIsToggleable = false;
 };
 
 USTRUCT()
@@ -59,7 +73,7 @@ struct FRavenSpawnedSkillNode
 	FRavenSkillNodeData Data;
 
 	UPROPERTY()
-	TObjectPtr<UUserWidget> Widget = nullptr;
+	TObjectPtr<UWBP_SkillTreeNodes> Widget = nullptr;
 
 	FVector2D LocalCenterOffset = FVector2D::ZeroVector;
 	bool bUnlocked = false;
@@ -119,11 +133,11 @@ public:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UWBP_ButtonWithText> ToolTwoButton;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Skill Tree")
-	TObjectPtr<UDataTable> SkillDataTable;
+	//UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Skill Tree")
+	//TObjectPtr<UDataTable> SkillDataTable;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Skill Tree")
-	TSubclassOf<UUserWidget> SkillNodeWidgetClass;
+	TSubclassOf<UWBP_SkillTreeNodes> SkillNodeWidgetClass;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Skill Tree")
 	TSoftObjectPtr<UTexture2D> HubIconTexture;
@@ -140,6 +154,31 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Connector Lines")
 	float LineThickness = 2.5f;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Skill Tree|Layout", meta = (ClampMin = "0.0"))
+	float FirstRingRadius = 100.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Skill Tree|Layout", meta = (ClampMin = "1.0"))
+	float RingSpacing = 120.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Skill Tree|Layout", meta = (ClampMin = "0.0"))
+	float BranchAngleStepDegrees = 30.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Skill Tree|Layout", meta = (ClampMin = "0.0"))
+	float MaxBranchSpreadDegrees = 120.0f;
+
+	// Optional node art. In SkillNodeWidgetClass, name the corresponding UImages BubbleImage, TierBorderImage, and UpgradeIconImage.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Skill Tree|Visuals")
+	TObjectPtr<UTexture2D> NodeBubbleTexture = nullptr;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Skill Tree|Visuals")
+	TObjectPtr<UTexture2D> MinorTierBorderTexture = nullptr;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Skill Tree|Visuals")
+	TObjectPtr<UTexture2D> MajorTierBorderTexture = nullptr;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Skill Tree|Visuals")
+	TObjectPtr<UTexture2D> CapstoneTierBorderTexture = nullptr;
+
 	UFUNCTION(BlueprintCallable, Category = "Skill Tree")
 	void RebuildTree();
 
@@ -150,10 +189,7 @@ public:
 	bool TryToggleSkill(FName SkillID);
 
 	UFUNCTION(BlueprintCallable, Category = "Skill Tree")
-	void ResetTree(int32 RefundedSP = 5);
-
-	UFUNCTION(BlueprintCallable, Category = "Skill Tree")
-	void ApplyToolSkillTree(UDataTable* NewSkillDataTable, TSoftObjectPtr<UTexture2D> NewHubIcon);
+	void ApplyToolSkillTree(TSoftObjectPtr<UTexture2D> NewHubIcon);
 
 	// Reads DataTable & HubIcon from the equipped tool
 	UFUNCTION(BlueprintCallable, Category = "Skill Tree")
@@ -174,6 +210,9 @@ public:
 
 	UFUNCTION(BlueprintImplementableEvent, Category = "Skill Tree")
 	void OnSkillNodeActivationChanged(UUserWidget* NodeWidget, FName SkillID, bool bIsActive);
+
+	UFUNCTION(BlueprintImplementableEvent, Category = "Skill Tree")
+	void OnSkillNodeVisualStateChanged(UUserWidget* NodeWidget, FName SkillID, EToolUpgradeType UpgradeType, bool bIsUnlocked, bool bIsToggleable, bool bIsActive);
 
 	UFUNCTION(BlueprintImplementableEvent, Category = "Skill Tree")
 	void OnSkillNodeSelectionChanged(UUserWidget* NodeWidget, FName SkillID, bool bIsSelected);
@@ -219,4 +258,12 @@ private:
 		FName AttributeName,
 		float OldValue,
 		float NewValue);
+
+	UFUNCTION()
+	void HandleSkillTreeNodeClicked(FName SkillID);
+
+	// In the private section:
+	void BuildNodeLayout(
+		const TArray<FToolUpgradeNode>& UpgradeNodes,
+		TMap<FName, FVector2D>& OutNodePositions) const;
 };
