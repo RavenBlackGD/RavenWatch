@@ -1146,52 +1146,64 @@ void ABasePlayer::InputTool1Ability1()
 {
 	if (ToolController)
 	{
-		ToolController->UseToolOneAbility(1);
+		ToolController->StartToolOneAbility(1);
 	}
 }
 
 void ABasePlayer::InputTool1Ability1Released()
 {
-	UE_LOG(LogTemp, Log, TEXT("BasePlayer: InputTool1Ability1Released called. Not currently implemented."));
+	if (ToolController)
+	{
+		ToolController->StopToolOneAbility(1);
+	}
 }
 
 void ABasePlayer::InputTool1Ability2()
 {
 	if (ToolController)
 	{
-		ToolController->UseToolOneAbility(2);
+		ToolController->StartToolOneAbility(2);
 	}
 }
 
 void ABasePlayer::InputTool1Ability2Released()
 {
-	UE_LOG(LogTemp, Log, TEXT("BasePlayer: InputTool1Ability2Released called. Not currently implemented."));
+	if (ToolController)
+	{
+		ToolController->StopToolOneAbility(2);
+	}
 }
 
 void ABasePlayer::InputTool2Ability1()
 {
 	if (ToolController)
 	{
-		ToolController->UseToolTwoAbility(1);
+		ToolController->StartToolTwoAbility(1);
 	}
 }
 
 void ABasePlayer::InputTool2Ability1Released()
 {
-	UE_LOG(LogTemp, Log, TEXT("BasePlayer: InputTool2Ability1Released called. Not currently implemented."));
+	if (ToolController)
+	{
+		ToolController->StopToolTwoAbility(1);
+	}
 }
 
 void ABasePlayer::InputTool2Ability2()
 {
 	if (ToolController)
 	{
-		ToolController->UseToolTwoAbility(2);
+		ToolController->StartToolTwoAbility(2);
 	}
 }
 
 void ABasePlayer::InputTool2Ability2Released()
 {
-	UE_LOG(LogTemp, Log, TEXT("BasePlayer: InputTool2Ability2Released called. Not currently implemented."));
+	if (ToolController)
+	{
+		ToolController->StopToolTwoAbility(2);
+	}
 }
 
 void ABasePlayer::ResumeGameplay()

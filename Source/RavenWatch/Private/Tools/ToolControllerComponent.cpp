@@ -14,7 +14,8 @@ UToolControllerComponent::UToolControllerComponent()
 {
 	// Set this component to be initialized when the game starts, and to be ticked every frame.  You can turn these features
 	// off to improve performance if you don't need them.
-	PrimaryComponentTick.bCanEverTick = false;
+	PrimaryComponentTick.bCanEverTick = true;
+	PrimaryComponentTick.bStartWithTickEnabled = false;
 
 
 }
@@ -73,6 +74,7 @@ bool UToolControllerComponent::TryEquipToolInSlot(int32 ToolSlotIndex, APlayerTo
 
 	if (IsValid(ExistingTool))
 	{
+		StopHeldAbilityForSlot(ToolSlotIndex);
 		ExistingTool->SetToolEquipped(false);
 	}
 
@@ -119,6 +121,7 @@ bool UToolControllerComponent::UnequipToolOne()
 		return false;
 	}
 
+	StopHeldAbilityForSlot(1);
 	EquippedToolOne->SetToolEquipped(false);
 	EquippedToolOne = nullptr;
 	return true;
@@ -131,6 +134,7 @@ bool UToolControllerComponent::UnequipToolTwo()
 		return false;
 	}
 
+	StopHeldAbilityForSlot(2);
 	EquippedToolTwo->SetToolEquipped(false);
 	EquippedToolTwo = nullptr;
 	return true;
@@ -152,6 +156,189 @@ bool UToolControllerComponent::UseToolTwoAbility(
 		EquippedToolTwo,
 		2,
 		AbilityIndex);
+}
+
+bool UToolControllerComponent::StartToolOneAbility(int32 AbilityIndex)
+{
+	return StartToolAbility(EquippedToolOne, 1, AbilityIndex);
+}
+
+bool UToolControllerComponent::StartToolTwoAbility(int32 AbilityIndex)
+{
+	return StartToolAbility(EquippedToolTwo, 2, AbilityIndex);
+}
+
+void UToolControllerComponent::StopToolOneAbility(int32 AbilityIndex)
+{
+	if (HeldToolOneAbilityIndex == AbilityIndex)
+	{
+		StopHeldAbilityForSlot(1);
+	}
+}
+
+void UToolControllerComponent::StopToolTwoAbility(int32 AbilityIndex)
+{
+	if (HeldToolTwoAbilityIndex == AbilityIndex)
+	{
+		StopHeldAbilityForSlot(2);
+	}
+}
+
+bool UToolControllerComponent::StartToolAbility(
+	APlayerToolBase* Tool,
+	int32 ToolSlotIndex,
+	int32 AbilityIndex)
+{
+	if (!IsValid(Tool) || (AbilityIndex != 1 && AbilityIndex != 2))
+	{
+		return false;
+	}
+
+	const FToolAbility Ability = Tool->GetAbilityData(AbilityIndex);
+	if (!Ability.bIsHeldAbility)
+	{
+		StopHeldAbilityForSlot(ToolSlotIndex);
+		return UseToolAbility(Tool, ToolSlotIndex, AbilityIndex);
+	}
+
+	if (ToolSlotIndex == 1 && HeldToolOneAbilityIndex == AbilityIndex)
+	{
+		return true;
+	}
+
+	if (ToolSlotIndex == 2 && HeldToolTwoAbilityIndex == AbilityIndex)
+	{
+		return true;
+	}
+
+	if (Tool->GetAbilityAttributes(AbilityIndex) == nullptr || GetWorld() == nullptr)
+	{
+		return false;
+	}
+
+	StopHeldAbilityForSlot(ToolSlotIndex);
+
+	if (ToolSlotIndex == 1)
+	{
+		HeldToolOneAbilityIndex = AbilityIndex;
+	}
+	else
+	{
+		HeldToolTwoAbilityIndex = AbilityIndex;
+	}
+
+	const bool bActivated =
+		UseToolAbility(Tool, ToolSlotIndex, AbilityIndex);
+
+	const float Cooldown = FMath::Max(
+		0.01f,
+		Tool->GetAbilityAttributes(AbilityIndex)->CooldownTime.GetCurrentValue());
+
+	const float RetryDelay =
+		bActivated ? Cooldown : FMath::Max(0.1f, Cooldown);
+
+	const float NextActivationTime = GetWorld()->GetTimeSeconds() + RetryDelay;
+
+	if (ToolSlotIndex == 1)
+	{
+		HeldToolOneNextActivationTime = NextActivationTime;
+	}
+	else
+	{
+		HeldToolTwoNextActivationTime = NextActivationTime;
+	}
+
+	SetComponentTickEnabled(true);
+	return true;
+}
+
+void UToolControllerComponent::StopHeldAbilityForSlot(int32 ToolSlotIndex)
+{
+	if (ToolSlotIndex == 1)
+	{
+		HeldToolOneAbilityIndex = 0;
+	}
+	else if (ToolSlotIndex == 2)
+	{
+		HeldToolTwoAbilityIndex = 0;
+	}
+
+	if (HeldToolOneAbilityIndex == 0 && HeldToolTwoAbilityIndex == 0)
+	{
+		SetComponentTickEnabled(false);
+	}
+}
+
+void UToolControllerComponent::TickComponent(
+	float DeltaTime,
+	ELevelTick TickType,
+	FActorComponentTickFunction* ThisTickFunction)
+{
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+
+	UWorld* World = GetWorld();
+	if (World == nullptr)
+	{
+		return;
+	}
+
+	const float CurrentTime = World->GetTimeSeconds();
+
+	auto ProcessHeldAbility = [this, CurrentTime](
+		int32 ToolSlotIndex,
+		int32& AbilityIndex,
+		float& NextActivationTime)
+		{
+			if (AbilityIndex == 0 || CurrentTime < NextActivationTime)
+			{
+				return;
+			}
+
+			APlayerToolBase* Tool =
+				ToolSlotIndex == 1 ? EquippedToolOne.Get() : EquippedToolTwo.Get();
+
+			if (!IsValid(Tool) ||
+				!Tool->GetAbilityData(AbilityIndex).bIsHeldAbility)
+			{
+				AbilityIndex = 0;
+				return;
+			}
+
+			UToolAttributeSet* Attributes =
+				Tool->GetAbilityAttributes(AbilityIndex);
+
+			if (Attributes == nullptr)
+			{
+				AbilityIndex = 0;
+				return;
+			}
+
+			const bool bActivated =
+				UseToolAbility(Tool, ToolSlotIndex, AbilityIndex);
+
+			const float Cooldown =
+				FMath::Max(0.01f, Attributes->CooldownTime.GetCurrentValue());
+
+			const float RetryDelay =
+				bActivated ? Cooldown : FMath::Max(0.1f, Cooldown);
+
+			NextActivationTime = CurrentTime + RetryDelay;
+		};
+
+	ProcessHeldAbility(
+		1,
+		HeldToolOneAbilityIndex,
+		HeldToolOneNextActivationTime);
+
+	ProcessHeldAbility(
+		2,
+		HeldToolTwoAbilityIndex,
+		HeldToolTwoNextActivationTime);
+
+	if (HeldToolOneAbilityIndex == 0 && HeldToolTwoAbilityIndex == 0)
+	{
+		SetComponentTickEnabled(false);
+	}
 }
 
 int32 UToolControllerComponent::MakeAbilityCooldownKey(

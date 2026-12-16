@@ -46,6 +46,12 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Tools")
 	bool UseToolTwoAbility(int32 AbilityIndex);
 
+	bool StartToolOneAbility(int32 AbilityIndex);
+	bool StartToolTwoAbility(int32 AbilityIndex);
+	void StopToolOneAbility(int32 AbilityIndex);
+	void StopToolTwoAbility(int32 AbilityIndex);
+
+
 	UFUNCTION(BlueprintPure, Category = "Tools")
 	APlayerToolBase* GetEquippedToolOne() const
 	{
@@ -76,6 +82,8 @@ protected:
 	// Called when the game starts
 	virtual void BeginPlay() override;
 
+	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tools|Starting Tools")
 	TSubclassOf<APlayerToolBase> StartingToolOneClass;
 
@@ -104,6 +112,17 @@ private:
 	static int32 MakeAbilityCooldownKey(
 		int32 ToolSlotIndex,
 		int32 AbilityIndex);
+
+	bool StartToolAbility(
+		APlayerToolBase* Tool,
+		int32 ToolSlotIndex,
+		int32 AbilityIndex);
+	void StopHeldAbilityForSlot(int32 ToolSlotIndex);
+
+	int32 HeldToolOneAbilityIndex = 0;
+	int32 HeldToolTwoAbilityIndex = 0;
+	float HeldToolOneNextActivationTime = 0.0f;
+	float HeldToolTwoNextActivationTime = 0.0f;
 
 	UPROPERTY()
 	TMap<int32, float> AbilityCooldownEndTimes;
