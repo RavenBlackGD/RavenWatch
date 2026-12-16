@@ -164,6 +164,23 @@ FEquipmentInstance UEquipmentGenerator::GenerateEquipment(EEquipmentSlot Slot, F
 		SuffixPool.RemoveAtSwap(Index);
 	}
 
+	// Roll one additional permanent implicit from either affix pool.
+	TArray<const FEquipmentModifierDefinition*> ImplicitPool;
+
+	for (const FEquipmentModifierDefinition& Definition : ModifierPool)
+	{
+		if (Definition.AllowedSlots.Contains(Slot))
+		{
+			ImplicitPool.Add(&Definition);
+		}
+	}
+
+	if (!ImplicitPool.IsEmpty())
+	{
+		const int32 Index = FMath::RandRange(0, ImplicitPool.Num() - 1);
+		Item.ImplicitModifier = RollModifier(*ImplicitPool[Index]);
+		Item.bHasImplicit = true;
+	}
 
 	return Item;
 }

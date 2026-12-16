@@ -112,4 +112,10 @@ struct FEquipmentInstance
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	TArray<FEquipmentModifier> Modifiers;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bHasImplicit = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FEquipmentModifier ImplicitModifier;
 };

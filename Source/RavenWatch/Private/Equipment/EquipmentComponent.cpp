@@ -100,6 +100,24 @@ namespace
 			return { nullptr, NAME_None };
 		}
 	}
+
+	TArray<FEquipmentModifier> GetAllItemModifiers(const FEquipmentInstance& Item)
+	{
+		TArray<FEquipmentModifier> Result = Item.Modifiers;
+
+		if (Item.bHasImplicit)
+		{
+			Result.Add(Item.ImplicitModifier);
+		}
+
+		return Result;
+	}
+
+	struct FEquipmentAttributeBonus
+	{
+		FEquipmentAttributeTarget Target;
+		float Value = 0.0f;
+	};
 }
 
 // Sets default values for this component's properties
@@ -307,7 +325,7 @@ float UEquipmentComponent::GetTotalEquipmentBonus(EEquipmentStat Stat) const
 
 	for (const FEquipmentInstance& Item : EquippedItems)
 	{
-		for (const FEquipmentModifier& Modifier : Item.Modifiers)
+		for (const FEquipmentModifier& Modifier : GetAllItemModifiers(Item))
 		{
 			if (Modifier.Stat == Stat)
 			{
@@ -344,7 +362,7 @@ bool UEquipmentComponent::ValidateItem(const FEquipmentInstance& Item) const
 		return false;
 	}
 
-	for (const FEquipmentModifier& Modifier : Item.Modifiers)
+	for (const FEquipmentModifier& Modifier : GetAllItemModifiers(Item))
 	{
 		if (!FMath::IsFinite(Modifier.Value))
 		{
@@ -387,6 +405,7 @@ bool UEquipmentComponent::ValidateItem(const FEquipmentInstance& Item) const
 	return true;
 }
 
+
 bool UEquipmentComponent::ApplyItemStats(const FEquipmentInstance& Item, FGuid& OutHandle)
 {
 	OutHandle.Invalidate();
@@ -398,29 +417,40 @@ bool UEquipmentComponent::ApplyItemStats(const FEquipmentInstance& Item, FGuid& 
 		return false;
 	}
 
-	for (const FEquipmentModifier& Modifier : Item.Modifiers)
+	TArray<FEquipmentAttributeBonus> Bonuses;
+
+	for (const FEquipmentModifier& Modifier : GetAllItemModifiers(Item))
 	{
 		const FEquipmentAttributeTarget Target = GetAttributeTarget(Modifier.Stat);
-
 		FAttribute* Attribute = nullptr;
 
-		if (!Target.SetClass || !System->FindAttribute(Target.SetClass, Target.AttributeName, Attribute))
+		if (!FMath::IsFinite(Modifier.Value) || !Target.SetClass || Target.AttributeName.IsNone() || !System->FindAttribute(Target.SetClass, Target.AttributeName, Attribute))
 		{
-			UE_LOG(LogTemp, Error, TEXT("Equipment: Could not find attribute %s"), *Target.AttributeName.ToString());
-
+			UE_LOG(LogTemp, Error, TEXT("Equipment: Invalid modifier on item %s."), *Item.ItemName.ToString());
 			return false;
+		}
+
+		const int32 ExistingIndex = Bonuses.IndexOfByPredicate([&Target](const FEquipmentAttributeBonus& Existing) { return Existing.Target.SetClass == Target.SetClass && Existing.Target.AttributeName == Target.AttributeName; });
+
+		if (ExistingIndex != INDEX_NONE)
+		{
+			Bonuses[ExistingIndex].Value += Modifier.Value;
+		}
+		else
+		{
+			FEquipmentAttributeBonus Bonus;
+			Bonus.Target = Target;
+			Bonus.Value = Modifier.Value;
+			Bonuses.Add(Bonus);
 		}
 	}
 
 	const FGuid Handle = FGuid::NewGuid();
-
 	TArray<FEquipmentAttributeTarget> AppliedTargets;
 
-	for (const FEquipmentModifier& Modifier : Item.Modifiers)
+	for (const FEquipmentAttributeBonus& Bonus : Bonuses)
 	{
-		const FEquipmentAttributeTarget Target = GetAttributeTarget(Modifier.Stat);
-
-		if (!System->ApplyModifier(Target.SetClass, Target.AttributeName, Handle, EAttributeModifierOperation::Add, Modifier.Value))
+		if (!System->ApplyModifier(Bonus.Target.SetClass, Bonus.Target.AttributeName, Handle, EAttributeModifierOperation::Add, Bonus.Value))
 		{
 			for (const FEquipmentAttributeTarget& Applied : AppliedTargets)
 			{
@@ -430,13 +460,7 @@ bool UEquipmentComponent::ApplyItemStats(const FEquipmentInstance& Item, FGuid& 
 			return false;
 		}
 
-		if (!AppliedTargets.ContainsByPredicate([&Target](const FEquipmentAttributeTarget& Existing)
-			{
-				return Existing.SetClass == Target.SetClass && Existing.AttributeName == Target.AttributeName;
-			}))
-		{
-			AppliedTargets.Add(Target);
-		}
+		AppliedTargets.Add(Bonus.Target);
 	}
 
 	OutHandle = Handle;
@@ -454,7 +478,7 @@ bool UEquipmentComponent::RemoveItemStats(const FEquipmentInstance& Item, const 
 
 	TArray<FName> RemovedNames;
 
-	for (const FEquipmentModifier& Modifier : Item.Modifiers)
+	for (const FEquipmentModifier& Modifier : GetAllItemModifiers(Item))
 	{
 		const FEquipmentAttributeTarget Target = GetAttributeTarget(Modifier.Stat);
 
