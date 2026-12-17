@@ -61,6 +61,14 @@ public:
     // Turn applied to every piece first, for sets built facing another way than +X with their width along Y
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Front, meta = (ClampMin = "-180.0", ClampMax = "180.0"))
     float PieceYaw = 0.0f;
+
+    // Repeats the last row up the front to the top of the block, stretched so the floors fill it exactly
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Front)
+    bool bStackLastRow = false;
+
+    // Run along the top edge of the front, above the last row. Empty for none.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = Front)
+    TArray<TObjectPtr<UStaticMesh>> TopTrim;
 };
 
 // How one art theme dresses a graybox chunk, from the street surface to the building fronts
