@@ -13,6 +13,8 @@ AMissionSelector::AMissionSelector()
 	MeshComponent = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("MeshComponent"));
 	RootComponent = MeshComponent;
 
+	DeployPrompt = NSLOCTEXT("MissionSelector", "Deploy", "Deploy on a Mission");
+
 
 
 }
@@ -21,7 +23,7 @@ AMissionSelector::AMissionSelector()
 void AMissionSelector::BeginPlay()
 {
 	Super::BeginPlay();
-	
+	InteractionData.InteractionName = DeployPrompt;
 }
 
 // Called every frame

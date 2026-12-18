@@ -29,6 +29,10 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "UI")
 	TSubclassOf<UUserWidget> LevelSelectClass;
 
+	// Shown after the key on the HUD
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Interaction")
+	FText DeployPrompt;
+
 
 public:	
 	// Called every frame
